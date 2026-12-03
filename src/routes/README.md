@@ -41,3 +41,37 @@ uma fonte, uma inconsistência aberta ou em proposta, um alerta e um conector.
 O teste exige registros visíveis nos escopos permitidos para não aprovar o
 isolamento com tabelas vazias. Não use dados de produção ou chaves privilegiadas
 nem versione credenciais.
+
+## Produtos do ANSG instalado na própria máquina
+
+Execute a CLI na máquina que hospeda o PostgreSQL do ANSG. O navegador não
+acessa o PostgreSQL local: a CLI lê o ERP e sincroniza o espelho `products` no
+banco do aplicativo, que o painel usa na seção **Classificação e simulação fiscal**.
+
+No executor local, defina `FISCAL_ANSG_LOCAL_DATABASE` com o nome real do banco,
+`FISCAL_ANSG_LOCAL_USER` e `FISCAL_ANSG_LOCAL_PASSWORD` com as credenciais obtidas
+fora do repositório. Não combine essas variáveis com `FISCAL_ANSG_DATABASE_URL`.
+O host é fixo em `127.0.0.1`; a porta padrão é `5432` e pode ser configurada por
+`FISCAL_ANSG_LOCAL_PORT`. TLS validado é o padrão. Se a instância local não
+oferecer TLS, `FISCAL_ANSG_LOCAL_ALLOW_PLAINTEXT=SIM` autoriza a conexão sem
+TLS **somente** nesse endereço de loopback; a conexão com o banco do aplicativo
+continua exigindo TLS validado.
+
+1. Execute `npm run fiscal:ansg -- check` para testar autenticação e conexão em
+   uma transação de somente leitura. Esse comando não consulta produtos nem
+   precisa de acesso ao banco do aplicativo. Ele permite testar com `postgres`,
+   mas a sincronização local recusa esse login e outros logins com atributos
+   administrativos; para importar, use uma conta dedicada com `SELECT` apenas
+   no cadastro autorizado, conforme as instruções do [adaptador](../../README.md#ansg-database-adapter-leitura-incremental-em-homologação).
+2. Execute `npm run fiscal:ansg -- discover <schema>` e revise os candidatos.
+   Confirme a tabela, a chave primária, o discriminador da empresa e as colunas
+   de descrição, NCM, CEST e EAN/GTIN. Prepare o mapeamento local e execute
+   `npm run fiscal:ansg -- validate <mapa.json>`. Se o endereço usado na aprovação
+   anterior mudou, valide e aprove novamente o vínculo antes de sincronizar.
+3. Com o vínculo aprovado e `FISCAL_ANSG_APP_DATABASE_URL` apontando para o banco
+   do aplicativo com o login dedicado do conector, autorize a transferência com
+   `FISCAL_ANSG_ALLOW_APP_SYNC=SIM`. Execute `npm run fiscal:ansg -- sync <mapa.json> 100`
+   para ler um lote. Novas execuções continuam a partir do cursor registrado.
+   No painel, selecione a mesma empresa e confira o lote em **Leituras incrementais
+   do ANSG** e os produtos em **Classificação e simulação fiscal**. Nenhum desses
+   comandos grava no banco do ERP.
