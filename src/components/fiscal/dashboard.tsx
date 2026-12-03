@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { supabase } from "@/integrations/supabase/client";
-import { fiscalFeedLimit, fiscalFeeds, listFiscalCompanies } from "@/services/fiscal-dashboard";
+import { fiscalArchiveFeed, fiscalFeedLimit, fiscalFeeds, listFiscalCompanies } from "@/services/fiscal-dashboard";
 
 const database = supabase as SupabaseClient;
 const queryOptions = { gcTime: 0, retry: false } as const;
@@ -285,6 +285,11 @@ function CompanyFeeds({ companyId, userId }: { companyId: string; userId: string
     queryKey: [...scope, "connectors"],
     queryFn: ({ signal }) => fiscalFeeds.connectors(database, companyId, signal),
   });
+  const archive = useQuery({
+    ...queryOptions,
+    queryKey: [...scope, "archive"],
+    queryFn: ({ signal }) => fiscalArchiveFeed(database, companyId, signal),
+  });
 
   return (
     <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
@@ -333,6 +338,23 @@ function CompanyFeeds({ companyId, userId }: { companyId: string; userId: string
         render={(row) => (
           <FeedRow title={row.name} detail={row.environment === "producao" ? "Produção" : "Homologação"} status={connectorLabels[row.status]} danger={row.status === "erro" || row.status === "offline"}>
             {row.last_heartbeat_at ? `Última comunicação: ${formatDate(row.last_heartbeat_at)}` : "Sem comunicação registrada"}
+          </FeedRow>
+        )}
+      />
+      <FeedCard
+        title="Acervo fiscal"
+        description="Versões e revogações revisadas. A lista é histórica e não indica, por si só, quais regras estão vigentes hoje."
+        icon={<Library aria-hidden="true" className="size-5" />}
+        query={archive}
+        empty="Nenhuma versão oficial revisada foi registrada para esta empresa."
+        render={(row) => (
+          <FeedRow
+            title={`${row.series} · ${row.version}`}
+            detail={row.legal_reference}
+            status={row.event === "revogacao" ? "Revogação" : "Publicação"}
+          >
+            {`${row.event === "revogacao" ? "Efeito em" : "Início de vigência:"} ${formatArchiveDate(row.valid_from)}`}
+            {row.valid_to ? ` até ${formatArchiveDate(row.valid_to)}` : ""}
           </FeedRow>
         )}
       />
@@ -396,6 +418,11 @@ function FeedRow({ title, detail, status, danger, children }: {
       <Badge variant={danger ? "destructive" : "outline"}>{status}</Badge>
     </div>
   );
+}
+
+function formatArchiveDate(value: string) {
+  const [year, month, day] = value.split("-");
+  return `${day}/${month}/${year}`;
 }
 
 function formatDate(value: string) {
