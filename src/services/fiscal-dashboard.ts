@@ -54,6 +54,22 @@ function defineFeed<T extends z.ZodType<{ id: string; company_id: string }>>(def
   };
 }
 
+export const fiscalArchiveFeed = defineFeed({
+  table: "fiscal_archive_versions",
+  columns: "id,company_id,series,category,version,event,valid_from,valid_to,legal_reference,recorded_at",
+  orderBy: "recorded_at",
+  schema: companyRow.extend({
+    series: z.string(),
+    category: z.string(),
+    version: z.string(),
+    event: z.enum(["publicacao", "revogacao"]),
+    valid_from: z.string().date(),
+    valid_to: z.string().date().nullable(),
+    legal_reference: z.string(),
+    recorded_at: z.string(),
+  }),
+});
+
 export const fiscalFeeds = {
   sources: defineFeed({
     table: "legal_sources",
