@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { useQuery } from "@tanstack/react-query";
 import { Bell, Building2, ClipboardList, Library, Plug, ShieldCheck } from "lucide-react";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { ClassificationWorkspace } from "@/components/fiscal/classification-workspace";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -83,59 +83,6 @@ function useFiscalAccess() {
   return access;
 }
 
-function SignIn() {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) return;
-    const fields = new FormData(event.currentTarget);
-    setFailed(false);
-    setBusy(true);
-    try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: String(fields.get("email") ?? "").trim(),
-        password: String(fields.get("password") ?? ""),
-      });
-      setFailed(Boolean(error));
-    } catch {
-      setFailed(true);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Card className="mx-auto w-full max-w-md">
-      <CardHeader>
-        <CardTitle>Entrar no painel</CardTitle>
-        <CardDescription>Use sua conta de operador para consultar as empresas vinculadas a ela.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form className="space-y-4" onSubmit={submit}>
-          <label className="block space-y-1.5 text-sm font-medium">
-            <span>E-mail</span>
-            <input className={fieldClass} name="email" type="email" autoComplete="username" required />
-          </label>
-          <label className="block space-y-1.5 text-sm font-medium">
-            <span>Senha</span>
-            <input className={fieldClass} name="password" type="password" autoComplete="current-password" required />
-          </label>
-          {failed && (
-            <Alert variant="destructive">
-              <AlertDescription>Não foi possível entrar. Confira as credenciais e a conexão.</AlertDescription>
-            </Alert>
-          )}
-          <Button className="w-full" type="submit" disabled={busy}>
-            {busy ? "Entrando…" : "Entrar"}
-          </Button>
-        </form>
-      </CardContent>
-    </Card>
-  );
-}
-
 function SignOut() {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -204,7 +151,12 @@ export function FiscalDashboard() {
             <AlertDescription>Verifique a conexão e recarregue a página para tentar novamente.</AlertDescription>
           </Alert>
         )}
-        {access.status === "signed-out" && <SignIn />}
+        {access.status === "signed-out" && (
+          <Alert>
+            <AlertTitle>Dados fiscais indisponíveis</AlertTitle>
+            <AlertDescription>As consultas por empresa só são exibidas quando há uma sessão autorizada.</AlertDescription>
+          </Alert>
+        )}
         {access.status === "signed-in" && <CompanyDashboard key={access.userId} userId={access.userId} />}
       </main>
     </div>
@@ -439,7 +391,7 @@ function FeedCard<T extends { id: string }>({ title, description, icon, query, e
         ) : query.isError ? (
           <Alert variant="destructive">
             <AlertDescription>Não foi possível carregar os registros desta seção.</AlertDescription>
-            <Button className="mt-3" type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>
+            <Button className="mt-3" type="button" size="sm" variant="outline" onClick={() => void query.refetch()}>
               Tentar novamente
             </Button>
           </Alert>
