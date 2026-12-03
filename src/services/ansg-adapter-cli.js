@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { isIPv4 } from "node:net";
 import process from "node:process";
 import postgres from "postgres";
 import {
@@ -7,7 +8,7 @@ import {
 import { createAnsgStore, migrateAnsgStore, syncAnsgBatch } from "./ansg-adapter-db.js";
 
 const messages = {
-  usage: "Uso: npm run fiscal:ansg -- check | migrate | discover <schema> | validate <mapa.json> | sync <mapa.json> [limite]",
+  usage: "Uso: npm run fiscal:ansg -- check | companies [IP porta] | migrate | discover <schema> | validate <mapa.json> | sync <mapa.json> [limite]",
   connection_config: "Configure a conexão PostgreSQL indicada na documentação, sem parâmetros na URL e com TLS validado.",
   local_config: "Configure FISCAL_ANSG_LOCAL_DATABASE, FISCAL_ANSG_LOCAL_USER e FISCAL_ANSG_LOCAL_PASSWORD. Não combine com FISCAL_ANSG_DATABASE_URL. A porta local padrão é 5432.",
   local_role: "A importação local não aceita uma conta administrativa. Use um login dedicado de leitura no ANSG.",
@@ -21,12 +22,19 @@ const messages = {
   source_query: "Falha na consulta de leitura ao ANSG. Verifique permissões, índices e limites de tempo.",
   schema_drift: "Estrutura da tabela ANSG diferente da aprovada. Revise o mapeamento antes de retomar.",
   invalid_data: "Dados ou checkpoint não atendem ao contrato. O espelho não avançou.",
+  emp_config: "Configure FISCAL_ANSG_EMP_ID_COLUMN e FISCAL_ANSG_EMP_NAME_COLUMN com os nomes reais das colunas. O schema padrão é public.",
+  emp_endpoint: "O IP e a porta informados não correspondem à origem ANSG configurada no executor local.",
+  emp_columns: "A tabela emp ou uma das colunas não foi encontrada no schema configurado.",
+  emp_rows: "A tabela emp retornou códigos duplicados, vazios ou dados acima do tamanho permitido.",
+  emp_limit: "A consulta retornou mais de 200 empresas. Restrinja a leitura às empresas autorizadas antes de continuar.",
   PZ001: "O vínculo foi desativado ou alterado antes de confirmar o lote.",
   PZ002: "Outro processo avançou o cursor ou mudou a aprovação; inicie um novo lote.",
 };
 
 const verifiedTls = { rejectUnauthorized: true };
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const empLimit = 200;
+const sqlIdentifier = /^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/;
 
 function sourceConfig() {
   const {
@@ -84,6 +92,48 @@ async function checkSource(sql, endpoint) {
   }
 }
 
+function empConfig() {
+  const schema = process.env.FISCAL_ANSG_EMP_SCHEMA ?? "public";
+  const idColumn = process.env.FISCAL_ANSG_EMP_ID_COLUMN;
+  const nameColumn = process.env.FISCAL_ANSG_EMP_NAME_COLUMN;
+  if (!sqlIdentifier.test(schema) || /^(pg_|information_schema$)/i.test(schema) ||
+      !idColumn || !sqlIdentifier.test(idColumn) || !nameColumn || !sqlIdentifier.test(nameColumn) ||
+      idColumn === nameColumn) {
+    throw new AnsgError("emp_config");
+  }
+  return { schema, idColumn, nameColumn };
+}
+
+async function readEmpCompanies(sql, endpoint, { schema, idColumn, nameColumn }) {
+  let rows;
+  try {
+    rows = await sql.begin(async (tx) => {
+      await tx`set transaction read only`;
+      await tx`set local search_path to pg_catalog`;
+      const [info] = await tx`select current_database() as database`;
+      if (info?.database !== endpoint.database) throw new AnsgError("invalid_data");
+      // Consulta somente os dois campos configurados; o navegador não fornece identificadores SQL.
+      return tx`
+        select left(${tx(idColumn)}::text, 1025) as id, left(${tx(nameColumn)}::text, 513) as name
+        from ${tx(schema)}.emp limit ${empLimit + 1}`;
+    });
+  } catch (error) {
+    const failure = ansgSourceFailure(error);
+    throw new AnsgError(failure === "schema_drift" ? "emp_columns" : failure);
+  }
+  if (rows.length > empLimit) throw new AnsgError("emp_limit");
+  const ids = new Set();
+  for (const { id, name } of rows) {
+    if (typeof id !== "string" || !id.trim() || id.length > 1024 || ids.has(id) ||
+        typeof name !== "string" || !name.trim() || name.length > 512) {
+      throw new AnsgError("emp_rows");
+    }
+    ids.add(id);
+  }
+  return rows.map(({ id, name }) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.id.localeCompare(b.id, "pt-BR"));
+}
+
 async function mappingFile(path) {
   let input;
   try {
@@ -99,9 +149,10 @@ async function mappingFile(path) {
 async function main([command, arg, size, ...rest]) {
   const migrate = command === "migrate" && arg === undefined;
   const check = command === "check" && arg === undefined;
+  const companies = command === "companies" && !rest.length && (arg === undefined || size !== undefined);
   const inspect = ["discover", "validate"].includes(command) && arg && size === undefined;
   const sync = command === "sync" && arg && !rest.length;
-  if (!migrate && !check && !inspect && !sync) throw new AnsgError("usage");
+  if (!migrate && !check && !companies && !inspect && !sync) throw new AnsgError("usage");
   const origin = sourceConfig();
   const appUrl = process.env.FISCAL_ANSG_APP_DATABASE_URL;
   let source, app;
@@ -115,6 +166,18 @@ async function main([command, arg, size, ...rest]) {
       return;
     }
     const endpoint = ansgEndpoint(origin.url);
+    if (companies) {
+      // Os argumentos da tela confirmam o destino configurado; nunca determinam o endereço da conexão.
+      if (arg !== undefined && (!isIPv4(arg) || !/^[0-9]{1,5}$/.test(size) ||
+          arg !== endpoint.host || Number(size) !== endpoint.port)) {
+        throw new AnsgError("emp_endpoint");
+      }
+      const config = empConfig();
+      source = connect(origin.url, false, origin.ssl);
+      const rows = await readEmpCompanies(source, endpoint, config);
+      console.log(JSON.stringify({ companies: rows }));
+      return;
+    }
     if (check) {
       source = connect(origin.url, false, origin.ssl);
       const result = await checkSource(source, endpoint);
@@ -158,8 +221,11 @@ async function main([command, arg, size, ...rest]) {
   }
 }
 
-main(process.argv.slice(2)).catch((error) => {
-  // Não exiba DSNs, parâmetros, mensagens brutas do driver ou dados do ERP.
-  console.error(Object.hasOwn(messages, error?.code) ? messages[error.code] : "Falha operacional no banco do aplicativo. Confira a conexão, a migração e as permissões.");
+const args = process.argv.slice(2);
+main(args).catch((error) => {
+  // Não exiba DSNs, parâmetros, mensagens brutas do driver ou dados do ERP em erros.
+  const code = Object.hasOwn(messages, error?.code) ? error.code : "operational_error";
+  if (args[0] === "companies") console.log(JSON.stringify({ error: code }));
+  console.error(messages[code] ?? "Falha operacional no banco do aplicativo. Confira a conexão, a migração e as permissões.");
   process.exitCode = 1;
 });
