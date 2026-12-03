@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-12-03T15:06:08.408Z",
+  "updated_at": "2026-12-03T15:10:25.382Z",
   "messages": [
     {
       "role": "user",
@@ -28,6 +28,10 @@
     {
       "role": "assistant",
       "text": "Uma etapa do plano está incompleta ou grande demais."
+    },
+    {
+      "role": "assistant",
+      "text": "Plano de desenvolvimento: 8 etapas. Evoluir o repositório existente para o WDTECH Fiscal Manager — A tecnologia em suas mãos. O plano começa com um painel funcional em leitura, incorpora atualização fiscal contínua e libera gravações no ANSG somente após autorização e validação dos controles de recuperação. O serviço Windows e as atualizações do aplicativo são opcionais e independentes da interface.\n1. Entregar o painel fiscal em modo leitura\n2. Versionar e sincronizar o acervo fiscal local\n3. Classificar produtos e simular mudanças sem gravar no ERP\n4. Integrar a leitura incremental pelo ANSG Database Adapter\n5. Aplicar propostas aprovadas com verificação e auditoria\n6. Adicionar o modo automático controlado\n7. Executar o monitoramento em um serviço Windows opcional\n8. Preparar o instalador e atualizações assinadas com recuperação"
     }
   ]
 }
