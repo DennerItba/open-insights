@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { useQuery } from "@tanstack/react-query";
-import { Bell, Building2, ClipboardList, Library, Plug, ShieldCheck } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { Bell, Building2, ClipboardList, Library, Plug, Settings, ShieldCheck } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { ClassificationWorkspace } from "@/components/fiscal/classification-workspace";
@@ -126,7 +127,15 @@ export function FiscalDashboard() {
               <p className="text-xs text-muted-foreground">A tecnologia em suas mãos.</p>
             </div>
           </div>
-          {access.status === "signed-in" && <SignOut key={access.userId} />}
+          <div className="flex flex-wrap items-start gap-2">
+            <Button asChild variant="outline">
+              <Link to="/configuracoes">
+                <Settings aria-hidden="true" className="size-4" />
+                Configurações
+              </Link>
+            </Button>
+            {access.status === "signed-in" && <SignOut key={access.userId} />}
+          </div>
         </div>
       </header>
 
