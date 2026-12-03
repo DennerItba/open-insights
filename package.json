@@ -9,7 +9,8 @@
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
     "lint": "eslint .",
-    "test": "node --experimental-strip-types --test src/services/fiscal-dashboard.test.js",
+    "test": "node --experimental-strip-types --test src/services/fiscal-dashboard.test.js src/services/fiscal-archive.test.js",
+    "fiscal:archive": "node src/services/fiscal-archive-cli.js",
     "format": "prettier --write ."
   },
   "overrides": {
