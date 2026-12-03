@@ -75,3 +75,27 @@ continua exigindo TLS validado.
    No painel, selecione a mesma empresa e confira o lote em **Leituras incrementais
    do ANSG** e os produtos em **Classificação e simulação fiscal**. Nenhum desses
    comandos grava no banco do ERP.
+
+### Carregar empresas da tabela `emp` em Configurações
+
+1. No ambiente do terminal, configure as mesmas variáveis de conexão local
+   acima. Defina `FISCAL_ANSG_EMP_ID_COLUMN` e `FISCAL_ANSG_EMP_NAME_COLUMN`
+   com os nomes exatos das colunas de código único e nome em `emp`. Defina
+   `FISCAL_ANSG_EMP_SCHEMA` se a tabela não estiver no schema `public`.
+   Use um login de teste com leitura somente das colunas e empresas autorizadas.
+2. Execute `npm run fiscal:ansg -- companies` para verificar se os códigos e
+   nomes retornados correspondem ao cadastro. O comando consulta no máximo 201
+   linhas e retorna erro se houver mais de 200 empresas visíveis; não apresenta
+   uma lista parcial. Não precisa de uma conexão com o banco do aplicativo.
+3. No mesmo terminal, execute `npm run dev -- --host 127.0.0.1` e abra o endereço
+   `http://127.0.0.1:<porta-do-Vite>/configuracoes`. No formulário, informe
+   `127.0.0.1` e a **porta do PostgreSQL**, clique em **Conectar**, escolha a
+   empresa e confirme no ícone de seleção. Teste também com uma porta incorreta:
+   a solicitação deve ser recusada sem tentar acessar outro destino.
+
+O endpoint existe apenas nesse modo local de desenvolvimento. Não publique o
+servidor de teste por proxy ou túnel. O IP e a porta da tela apenas confirmam a
+origem configurada no executor; não substituem essa configuração. A senha não
+vai ao navegador. A seleção salva o código da empresa neste navegador, sem
+criar vínculos no Supabase, mudar a empresa autorizada no painel ou alterar o
+mapeamento usado na sincronização de produtos.
