@@ -265,6 +265,23 @@ function CompanyDashboard({ userId }: { userId: string }) {
   );
 }
 
+type AnsgReadRun = {
+  id: string;
+  company_id: string;
+  status: string;
+  rows_received: number;
+  started_at: string;
+  cursor: { new?: number; changed?: number; cycle_complete?: boolean; failure?: string } | null;
+};
+
+const ansgReadFailures: Readonly<Record<string, string>> = {
+  source_unavailable: "Falha de conexão ou autenticação no ANSG.",
+  source_query: "Falha na consulta de leitura do ANSG.",
+  schema_drift: "Estrutura divergente. Revise o mapeamento; a escrita do conector foi desabilitada.",
+  mapping_invalid: "O mapeamento precisa de revisão.",
+  invalid_data: "Dados incompatíveis; o cursor não avançou.",
+};
+
 function CompanyFeeds({ companyId, userId }: { companyId: string; userId: string }) {
   const scope = ["fiscal-dashboard", userId, "company", companyId] as const;
   const sources = useQuery({
@@ -291,6 +308,19 @@ function CompanyFeeds({ companyId, userId }: { companyId: string; userId: string
     ...queryOptions,
     queryKey: [...scope, "archive"],
     queryFn: ({ signal }) => fiscalArchiveFeed(database, companyId, signal),
+  });
+  const ansgReads = useQuery({
+    ...queryOptions,
+    queryKey: [...scope, "ansg-reads"],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await database.from("sync_runs")
+        .select("id,company_id,status,rows_received,started_at,cursor")
+        .eq("company_id", companyId).contains("cursor", { adapter: "ansg-v1" })
+        .order("started_at", { ascending: false }).order("id", { ascending: false })
+        .limit(fiscalFeedLimit).abortSignal(signal).returns<AnsgReadRun[]>();
+      if (error || !data || data.some((row) => row.company_id !== companyId)) throw new Error("Leituras ANSG indisponíveis");
+      return data;
+    },
   });
 
   return (
@@ -359,6 +389,28 @@ function CompanyFeeds({ companyId, userId }: { companyId: string; userId: string
             {row.valid_to ? ` até ${formatArchiveDate(row.valid_to)}` : ""}
           </FeedRow>
         )}
+      />
+      <FeedCard
+        title="Leituras incrementais do ANSG"
+        description="Lotes do adaptador local que abastecem o espelho utilizado na classificação fiscal. Nenhuma gravação no ERP."
+        icon={<Plug aria-hidden="true" className="size-5" />}
+        query={ansgReads}
+        empty="Nenhum lote do adaptador foi registrado para esta empresa."
+        render={(row) => {
+          const failed = row.status === "falhou";
+          const code = row.cursor?.failure ?? "";
+          const failure = Object.hasOwn(ansgReadFailures, code) ? ansgReadFailures[code] : "Não foi possível ler o lote.";
+          return (
+            <FeedRow
+              title={failed ? "Leitura interrompida" : `${row.rows_received} produto(s) lido(s)`}
+              detail={failed ? failure : `${row.cursor?.new ?? 0} novo(s) · ${row.cursor?.changed ?? 0} com alteração de NCM, CEST ou GTIN`}
+              status={failed ? "Falha" : row.cursor?.cycle_complete ? "Passagem concluída" : "Lote concluído"}
+              danger={failed}
+            >
+              Registrado em {formatDate(row.started_at)}
+            </FeedRow>
+          );
+        }}
       />
     </div>
   );
