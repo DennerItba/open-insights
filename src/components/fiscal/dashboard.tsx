@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Bell, Building2, ClipboardList, Library, Plug, ShieldCheck } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
+import { ClassificationWorkspace } from "@/components/fiscal/classification-workspace";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -259,6 +260,7 @@ function CompanyDashboard({ userId }: { userId: string }) {
         </CardContent>
       </Card>
       <CompanyFeeds key={selected.id} companyId={selected.id} userId={userId} />
+      <ClassificationWorkspace key={selected.id} database={database} companyId={selected.id} userId={userId} />
     </div>
   );
 }
