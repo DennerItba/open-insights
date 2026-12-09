@@ -22,13 +22,38 @@ async function atomic(path,bytes){
   try{await writeFile(tmp,bytes,{flag:"wx",mode:0o600});await rename(tmp,path);}
   finally{await rm(tmp,{force:true}).catch(()=>{});}
 }
+async function fetchOfficialNcm() {
+  const allowedOrigin = new URL(NCM_OFFICIAL_URL).origin;
+  const allowedPrefix = "/classif/api/publico/nomenclatura/";
+  let currentUrl = NCM_OFFICIAL_URL;
+  for (let hops = 0; hops <= 2; hops++) {
+    const res = await fetch(currentUrl, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(45000),
+      headers: { accept: "application/json", "user-agent": "WDTECH-Fiscal-Manager/1.0" },
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location || hops === 2) throw Error("Redirecionamento oficial inválido.");
+      const next = new URL(location, currentUrl);
+      if (next.protocol !== "https:" || next.origin !== allowedOrigin || !next.pathname.startsWith(allowedPrefix)) {
+        throw Error("Redirecionamento fora da origem oficial bloqueado.");
+      }
+      currentUrl = next.href;
+      continue;
+    }
+    return res;
+  }
+  throw Error("Limite de redirecionamentos excedido.");
+}
+
 async function sync(){
   await mkdir(versions,{recursive:true,mode:0o700});
   const lockPath=join(root,"ncm-sync.lock");
   let lock;
   try{lock=await open(lockPath,"wx",0o600);}catch(e){if(e.code==="EEXIST")throw Error("Sincronização já iniciada. Se houve interrupção, confira o lock antes de removê-lo.");throw e;}
   try{
-    const res=await fetch(NCM_OFFICIAL_URL,{redirect:"error",signal:AbortSignal.timeout(45000),headers:{accept:"application/json"}});
+    const res=await fetchOfficialNcm();
     if(!res.ok||!res.body)throw Error("Fonte oficial indisponível: HTTP "+res.status);
     const type=res.headers.get("content-type")||"";
     if(!/^(application\/(json|octet-stream)|text\/plain)(?:;|$)/i.test(type))throw Error("Formato HTTP inesperado.");

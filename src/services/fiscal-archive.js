@@ -183,7 +183,7 @@ export function monitorArchiveSource(store, scope, request = fetch) {
   });
 }
 
-export function importReviewedVersion(store, { bytes, signatureText, publicKeyPem }, request = fetch) {
+export async function importReviewedVersion(store, { bytes, signatureText, publicKeyPem }, request = fetch) {
   const review = readSignedReview(bytes, signatureText, publicKeyPem);
   const manifest = review.manifest;
   return store.withSource(manifest, async (db, source) => {

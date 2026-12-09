@@ -23,22 +23,23 @@ function dateBR(value: unknown): string {
 }
 export function parseNcmCatalog(input: unknown): NcmCatalog {
   const root = object(input);
-  const published = required(root.Data_Ultima_Atualizacao_NCM, 200);
-  const act = required(root.Ato, 500);
-  if (!Array.isArray(root.Nomenclaturas) || !root.Nomenclaturas.length || root.Nomenclaturas.length > 50000) throw new Error("Lista Nomenclaturas inválida.");
+  const published = required(root["Data_Ultima_Atualizacao_NCM"], 200);
+  const act = required(root["Ato"], 500);
+  const nomenclaturas = root["Nomenclaturas"];
+  if (!Array.isArray(nomenclaturas) || !nomenclaturas.length || nomenclaturas.length > 50000) throw new Error("Lista Nomenclaturas inválida.");
   const entries: NcmEntry[] = [];
   const seen = new Set<string>();
-  for (const raw of root.Nomenclaturas) {
+  for (const raw of nomenclaturas) {
     const row = object(raw);
-    const formatted = required(row.Codigo, 20);
+    const formatted = required(row["Codigo"], 20);
     if (!/^(?:\d{2}|\d{2}\.\d{2}|\d{4}\.\d{1,2}|\d{4}\.\d{2}\.\d{1,2}|\d{4,8})$/.test(formatted)) throw new Error("Código da nomenclatura inválido.");
     const code = formatted.replace(/\./g, "");
     if (code.length !== 8) continue; // capítulos e posições não são NCM completas
-    const description = required(row.Descricao);
-    const validFrom = dateBR(row.Data_Inicio), validTo = dateBR(row.Data_Fim);
+    const description = required(row["Descricao"]);
+    const validFrom = dateBR(row["Data_Inicio"]), validTo = dateBR(row["Data_Fim"]);
     if (validTo < validFrom || seen.has(code)) throw new Error("Código duplicado ou vigência inconsistente.");
     seen.add(code);
-    const rowAct = [row.Tipo_Ato_Ini, row.Numero_Ato_Ini, row.Ano_Ato_Ini]
+    const rowAct = [row["Tipo_Ato_Ini"], row["Numero_Ato_Ini"], row["Ano_Ato_Ini"]]
       .map(v => typeof v === "string" ? v.trim() : "").filter(Boolean).join(" ");
     entries.push({ code, description, validFrom, validTo, act: rowAct || act });
   }
@@ -67,6 +68,6 @@ export function inspectFiscalCodes(gtin: string, cst: string, cClassTrib: string
       barcode = (10 - sum % 10) % 10 === Number(g.at(-1)) ? "digito_valido" : "digito_invalido";
     }
   }
-  const rtc = !c && !t ? "ausente" : !/^\d{3}$/.test(c) || !/^\d{6}$/.test(t) ? "incompleto_ou_invalido" : t.startsWith(c) ? "prefixo_compativel" : "prefixo_incompativel";
+  const rtc: "ausente" | "incompleto_ou_invalido" | "prefixo_compativel" | "prefixo_incompativel" = !c && !t ? "ausente" : !/^\d{3}$/.test(c) || !/^\d{6}$/.test(t) ? "incompleto_ou_invalido" : t.startsWith(c) ? "prefixo_compativel" : "prefixo_incompativel";
   return { barcode, rtc };
 }

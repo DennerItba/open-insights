@@ -242,7 +242,8 @@ export function evaluateClassification(catalog: FiscalCatalog, subject: FiscalSu
     general.set(item.field, field);
   }
   for (const [field, items] of general) {
-    if (items.some((item) => item.expected !== items[0].expected) ||
+    const firstExpected = items[0]?.expected;
+    if (items.some((item) => item.expected !== firstExpected) ||
       (items.some((item) => item.expected !== item.current) && items.length !== subjects.length)) {
       blockers.add(`${field}: não há consenso entre todos os contextos para alterar o cadastro geral.`);
     }
