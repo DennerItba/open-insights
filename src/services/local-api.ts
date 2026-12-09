@@ -207,6 +207,153 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+export type OfficialSourceStatus = {
+  id: string;
+  name: string;
+  authority: string;
+  url: string;
+  format: string;
+  access: string;
+  integrated: boolean;
+  availability: "disponivel" | "indisponivel" | "requer_credenciamento" | "sem_api_publica";
+  httpStatus: number | null;
+  latencyMs: number | null;
+  checkedAt: string;
+  notes: string;
+  error?: string;
+};
+
+export type NcmHierarchyNode = {
+  code: string;
+  formatted: string;
+  level: string;
+  description: string;
+  validFrom: string;
+  validTo: string;
+  act: string;
+};
+
+export type NcmVersionItem = {
+  sha256: string;
+  active: boolean;
+  published: string;
+  act: string;
+  count: number;
+  sizeBytes: number;
+  savedAt: string;
+};
+
+export type MitAnalysisResult = {
+  produto: {
+    id: string;
+    descricao: string;
+    ean: string;
+    marca: string;
+    fabricante: string;
+    unidade: string;
+    ncmAtual: string;
+    cestAtual: string;
+    cstAtual: string;
+    csosnAtual: string;
+    cstIbsCbsAtual: string;
+    cClassTribAtual: string;
+  };
+  referenceDate: string;
+  classificacao:
+    | "referencia_oficial_localizada"
+    | "divergencia_identificada"
+    | "cadastro_incompleto"
+    | "multiplos_enquadramentos"
+    | "fonte_indisponivel"
+    | "revisao_especializada"
+    | "validada_regra_aprovada";
+  classificacaoLabel: string;
+  ncmOficial: { code: string; description: string; validFrom: string; validTo: string; act: string } | null;
+  ncmHierarchy: NcmHierarchyNode[];
+  ncmCandidatesByDescription: Array<{ code: string; description: string; validFrom: string; validTo: string; act: string }>;
+  ncmSnapshot: { sha256: string; checkedAt: string; count: number } | null;
+  gtin: { raw: string; status: string; type: string | null; validCheckDigit: boolean; identityConfirmed: boolean; note: string };
+  cest: {
+    ncm: string;
+    candidates: Array<{
+      cest: string;
+      formatted: string;
+      segmentCode: string;
+      segmentName: string;
+      description: string;
+      act: string;
+      source: string;
+    }>;
+    multipleMatches: boolean;
+    legalNotice: string;
+  };
+  ibsCbs: {
+    cstIbsCbs: string;
+    cClassTrib: string;
+    ibsEstadual: { aliquota: number | null; status: string };
+    ibsMunicipal: { aliquota: number | null; status: string };
+    cbs: { aliquota: number | null; status: string };
+    reducaoAliquota: { ibsPercentual: number | null; cbsPercentual: number | null; fundamento: string | null };
+    aliquotaZero: boolean | null;
+    imunidade: boolean | null;
+    suspensao: boolean | null;
+    diferimento: boolean | null;
+    creditoPresumido: boolean | null;
+    regimeDiferenciado: string | null;
+    impostoSeletivo: { aplicavel: boolean | null; fundamento: string | null };
+    aviso: string;
+  };
+  comparativo: Array<{
+    campo: string;
+    atualAnsg: string;
+    encontrado: string;
+    divergencia: string;
+    fundamentoLegal: string;
+    fonteOficial: string;
+    vigencia: string;
+    situacaoValidacao: string;
+  }>;
+  matchedProducts?: Array<{ id: string; descricao: string; ean: string; ncm: string; cest: string }>;
+  autorizaEscritaAnsg: false;
+  avisoConformidade: string;
+};
+
+export type MassAuditJobView = {
+  id: string;
+  companyId: string;
+  status: "running" | "completed" | "cancelled" | "failed";
+  startedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+  progress: number;
+  reference: { sha256: string; checkedAt: string; count: number; published: string; act: string } | null;
+  metrics: {
+    totalProdutos: number;
+    produtosAnalisados: number;
+    semNcm: number;
+    ncmFormatoInvalido: number;
+    ncmNaoLocalizado: number;
+    eanInvalido: number;
+    cestPendente: number;
+    classificacaoInsuficiente: number;
+    divergenciasIdentificadas: number;
+    aguardandoRevisao: number;
+  };
+  filteredTotal: number;
+  page: number;
+  pageSize: number;
+  items: Array<{
+    id: string;
+    descricao: string;
+    ean: string;
+    ncm: string;
+    ncmOficialDesc: string;
+    cest: string;
+    status: string;
+    flags: string[];
+  }>;
+};
+
 export const localApi = {
   health: () => requestJson<HealthInfo>("/api/health"),
   getSession: () => requestJson<LocalSession>("/api/session"),
@@ -268,4 +415,49 @@ export const localApi = {
   runAuditBatch: (payload: { q?: string; filter?: string; page?: number; pageSize?: number }) =>
     requestJson<AuditBatchResult>("/api/fiscal/audit/batch", { method: "POST", body: JSON.stringify(payload) }),
   getLogs: (limit = 100) => requestJson<{ logs: AuditLogEntry[] }>(`/api/logs?limit=${limit}`),
+  getOfficialSources: (refresh = false) =>
+    requestJson<{ checkedAt: string; cached: boolean; sources: OfficialSourceStatus[] }>(
+      `/api/sources${refresh ? "?refresh=1" : ""}`,
+    ),
+  getNcmHierarchy: (code: string) =>
+    requestJson<{ code: string; levels: NcmHierarchyNode[] }>(`/api/fiscal/ncm/hierarchy?code=${encodeURIComponent(code)}`),
+  getNcmVersions: () => requestJson<{ versions: NcmVersionItem[] }>("/api/fiscal/ncm/versions"),
+  diffNcmVersions: (base: string, target: string) =>
+    requestJson<{
+      summary: { added: number; removed: number; changed: number };
+      notice: string;
+      added: Array<{ code: string; description: string }>;
+      removed: Array<{ code: string; description: string }>;
+      changed: Array<{ code: string; before: { description: string }; after: { description: string } }>;
+    }>(`/api/fiscal/ncm/diff?base=${encodeURIComponent(base)}&target=${encodeURIComponent(target)}`),
+  lookupCest: (ncm: string) =>
+    requestJson<{
+      ncm: string;
+      candidates: MitAnalysisResult["cest"]["candidates"];
+      multipleMatches: boolean;
+      legalNotice: string;
+      segments: Record<string, string>;
+      localCatalog: { count: number; act: string; importedAt: string; sha256: string } | null;
+    }>(`/api/fiscal/cest/lookup?ncm=${encodeURIComponent(ncm)}`),
+  analyzeMit: (payload: { query?: string; product?: Record<string, unknown>; referenceDate?: string }) =>
+    requestJson<MitAnalysisResult>("/api/mit/analyze", { method: "POST", body: JSON.stringify(payload) }),
+  startMassAudit: () => requestJson<{ id: string; status: string; companyId: string }>("/api/audit/jobs", { method: "POST" }),
+  getMassAuditJob: (id: string, params: { filter?: string; q?: string; page?: number; pageSize?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.filter) qs.set("filter", params.filter);
+    if (params.q) qs.set("q", params.q);
+    if (params.page) qs.set("page", String(params.page));
+    if (params.pageSize) qs.set("pageSize", String(params.pageSize));
+    return requestJson<MassAuditJobView>(`/api/audit/jobs/${encodeURIComponent(id)}?${qs.toString()}`);
+  },
+  cancelMassAuditJob: (id: string) =>
+    requestJson<{ id: string; status: string }>(`/api/audit/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  getLatestMassAudit: (params: { filter?: string; q?: string; page?: number; pageSize?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.filter) qs.set("filter", params.filter);
+    if (params.q) qs.set("q", params.q);
+    if (params.page) qs.set("page", String(params.page));
+    if (params.pageSize) qs.set("pageSize", String(params.pageSize));
+    return requestJson<{ available: boolean; job: MassAuditJobView | null }>(`/api/audit/latest?${qs.toString()}`);
+  },
 };

@@ -5,6 +5,7 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  getAnsgCestByNcm,
   getAnsgDashboard,
   getAnsgProductDetail,
   searchAnsgCest,
@@ -12,8 +13,27 @@ import {
   searchAnsgProducts,
   testAnsgConnection,
 } from "./ansg.mjs";
+import {
+  cancelMassAuditJob,
+  getActiveMassAuditJob,
+  getMassAuditJobView,
+  loadPersistedCompanyAudit,
+  startMassAuditJob,
+} from "./audit-jobs.mjs";
+import { CONFAZ_CEST_SEGMENTS, importLocalCestCatalog, loadLocalCestCatalog, matchCestForNcm } from "./cest.mjs";
 import { hasProtectedPassword, loadProtectedPassword, saveProtectedPassword } from "./dpapi.mjs";
-import { auditProductsWithLocalNcm, getNcmStatus, loadLocalNcm, searchLocalNcm, syncOfficialNcm } from "./ncm.mjs";
+import { analyzeProductWithMit } from "./mit.mjs";
+import {
+  auditProductsWithLocalNcm,
+  diffNcmVersions,
+  getNcmHierarchy,
+  getNcmStatus,
+  listNcmVersions,
+  loadLocalNcm,
+  searchLocalNcm,
+  syncOfficialNcm,
+} from "./ncm.mjs";
+import { getOfficialSourcesStatus } from "./sources.mjs";
 import { appendAuditLog, getDataDir, loadConfig, loadSession, readAuditLogs, saveConfig, saveSession } from "./store.mjs";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
@@ -274,6 +294,223 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const limit = Number(url.searchParams.get("limit")) || 50;
         const result = await searchLocalNcm(q, limit, dataDir);
         return sendJson(res, 200, result);
+      }
+
+      if (pathname === "/api/fiscal/ncm/hierarchy" && method === "GET") {
+        const code = url.searchParams.get("code") || "";
+        return sendJson(res, 200, await getNcmHierarchy(code, dataDir));
+      }
+
+      if (pathname === "/api/fiscal/ncm/versions" && method === "GET") {
+        const versions = await listNcmVersions(dataDir);
+        return sendJson(res, 200, { versions });
+      }
+
+      if (pathname === "/api/fiscal/ncm/diff" && method === "GET") {
+        const base = url.searchParams.get("base") || "";
+        const target = url.searchParams.get("target") || "";
+        const diff = await diffNcmVersions(base, target, dataDir);
+        return sendJson(res, 200, diff);
+      }
+
+      if (pathname === "/api/sources" && method === "GET") {
+        const force = url.searchParams.get("refresh") === "1";
+        return sendJson(res, 200, await getOfficialSourcesStatus({ force }));
+      }
+
+      if (pathname === "/api/fiscal/cest/lookup" && method === "GET") {
+        const ncm = url.searchParams.get("ncm") || "";
+        const localCatalog = await loadLocalCestCatalog(dataDir);
+        let ansgRows = [];
+        try {
+          const params = await resolveSavedAnsgParams(dataDir);
+          if (ncm.trim()) ansgRows = await getAnsgCestByNcm(params, ncm);
+        } catch {
+          // ANSG optional for CEST lookup
+        }
+        const match = matchCestForNcm(ncm, localCatalog, ansgRows);
+        return sendJson(res, 200, {
+          ...match,
+          segments: CONFAZ_CEST_SEGMENTS,
+          localCatalog: localCatalog
+            ? { count: localCatalog.count, act: localCatalog.act, importedAt: localCatalog.importedAt, sha256: localCatalog.sha256 }
+            : null,
+        });
+      }
+
+      if (pathname === "/api/fiscal/cest/import" && method === "POST") {
+        const body = await readJsonBody(req, 12 * 1024 * 1024);
+        const imported = await importLocalCestCatalog(body.entries, { act: body.act, source: body.source }, dataDir);
+        await appendAuditLog({
+          category: "cest",
+          action: "importar_base_cest",
+          message: `Base local CEST importada (${imported.count} registros · ${imported.act}).`,
+          meta: { sha256: imported.sha256 },
+        }, dataDir);
+        return sendJson(res, 200, { ok: true, count: imported.count, sha256: imported.sha256, act: imported.act });
+      }
+
+      if (pathname === "/api/mit/analyze" && method === "POST") {
+        const body = await readJsonBody(req);
+        const referenceDate =
+          typeof body.referenceDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.referenceDate)
+            ? body.referenceDate
+            : new Date().toISOString().slice(0, 10);
+
+        let ncmCatalog = null;
+        let ncmHierarchy = null;
+        let ncmSnapshot = null;
+        try {
+          const loaded = await loadLocalNcm(dataDir);
+          ncmCatalog = loaded.catalog;
+          ncmHierarchy = loaded.hierarchy;
+          ncmSnapshot = loaded.snapshot;
+        } catch {
+          // handled transparently as fonte_indisponivel
+        }
+
+        const cestLocalCatalog = await loadLocalCestCatalog(dataDir);
+        let product = body.product && typeof body.product === "object" ? { ...body.product } : null;
+        let matchedProducts = [];
+        let ansgCestRows = [];
+
+        if (!product && typeof body.query === "string" && body.query.trim()) {
+          const term = body.query.trim();
+          const digits = term.replace(/\D/g, "");
+          let ansgParams = null;
+          try {
+            ansgParams = await resolveSavedAnsgParams(dataDir);
+          } catch {
+            // allow offline/manual MIT analysis when ANSG is not connected
+          }
+
+          if (ansgParams && ansgParams.companyId) {
+            try {
+              const found = await searchAnsgProducts(ansgParams, ansgParams.companyId, { q: term, page: 1, pageSize: 10 }, null);
+              matchedProducts = found.items;
+              if (found.items.length > 0) {
+                product = found.items[0];
+              }
+            } catch {
+              // fallback to structural analysis
+            }
+          }
+
+          if (!product) {
+            const isGtinLike = /^(?:\d{8}|\d{12,14})$/.test(digits) && term.replace(/\s/g, "") === digits;
+            const isNcmLike = /^(?:\d{8}|\d{4}\.\d{2}\.\d{2})$/.test(term);
+            product = {
+              id: isGtinLike ? `EAN:${digits}` : isNcmLike ? `NCM:${digits}` : "CONSULTA_MANUAL",
+              descricao: !isGtinLike && !isNcmLike ? term : "",
+              ean: isGtinLike ? digits : "",
+              ncm: isNcmLike ? digits : "",
+              cest: "",
+              cstIbsCbs: "",
+              cClassTrib: "",
+            };
+          }
+        }
+
+        if (!product) {
+          return sendJson(res, 400, { error: "Informe um termo de pesquisa (código, EAN, NCM ou descrição) ou um objeto product." });
+        }
+
+        const ncmDigits = String(product.ncm || "").replace(/\D/g, "");
+        if (ncmDigits.length >= 2) {
+          try {
+            const ansgParams = await resolveSavedAnsgParams(dataDir);
+            ansgCestRows = await getAnsgCestByNcm(ansgParams, ncmDigits);
+          } catch {
+            // optional
+          }
+        }
+
+        const analysis = analyzeProductWithMit({
+          product,
+          ncmCatalog,
+          ncmHierarchy,
+          ncmSnapshot,
+          cestLocalCatalog,
+          ansgCestRows,
+          referenceDate,
+        });
+
+        await appendAuditLog({
+          category: "mit",
+          action: "analise_fiscal",
+          message: `MIT analisou "${analysis.produto.id || body.query || "consulta"}" -> ${analysis.classificacaoLabel}.`,
+        }, dataDir);
+
+        return sendJson(res, 200, {
+          ...analysis,
+          matchedProducts: matchedProducts.map((p) => ({
+            id: p.id,
+            descricao: p.descricao,
+            ean: p.ean,
+            ncm: p.ncm,
+            cest: p.cest,
+          })),
+        });
+      }
+
+      if (pathname === "/api/audit/jobs" && method === "POST") {
+        const params = await resolveSavedAnsgParams(dataDir);
+        const companyId = params.companyId;
+        if (!companyId) return sendJson(res, 400, { error: "Selecione uma empresa em Configurações antes de iniciar a auditoria em massa." });
+        let ncmCatalog = null;
+        let ncmSnapshot = null;
+        try {
+          const loaded = await loadLocalNcm(dataDir);
+          ncmCatalog = loaded.catalog;
+          ncmSnapshot = loaded.snapshot;
+        } catch {
+          // allow mass audit even without NCM loaded, flagging accordingly
+        }
+        const cestLocalCatalog = await loadLocalCestCatalog(dataDir);
+        const started = startMassAuditJob({
+          companyId,
+          ncmCatalog,
+          ncmSnapshot,
+          cestLocalCatalog,
+          dataDir,
+          fetchPage: (page, pageSize) => searchAnsgProducts(params, companyId, { filter: "todos", page, pageSize }, null),
+        });
+        return sendJson(res, 202, started);
+      }
+
+      if (pathname === "/api/audit/latest" && method === "GET") {
+        const cfg = await loadConfig(dataDir);
+        if (!cfg.companyId) return sendJson(res, 200, { available: false, job: null });
+        const saved = await loadPersistedCompanyAudit(cfg.companyId, dataDir);
+        if (!saved) return sendJson(res, 200, { available: false, job: null });
+        const view = getMassAuditJobView(saved, {
+          filter: url.searchParams.get("filter") || "todos",
+          q: url.searchParams.get("q") || "",
+          page: Number(url.searchParams.get("page")) || 1,
+          pageSize: Number(url.searchParams.get("pageSize")) || 25,
+        });
+        return sendJson(res, 200, { available: true, job: view });
+      }
+
+      const jobGetMatch = pathname.match(/^\/api\/audit\/jobs\/([a-f0-9-]+)$/);
+      if (jobGetMatch && method === "GET") {
+        const cfg = await loadConfig(dataDir);
+        const job = getActiveMassAuditJob(jobGetMatch[1], cfg.companyId || undefined);
+        if (!job) return sendJson(res, 404, { error: "Tarefa de auditoria não encontrada para a empresa atual." });
+        const view = getMassAuditJobView(job, {
+          filter: url.searchParams.get("filter") || "todos",
+          q: url.searchParams.get("q") || "",
+          page: Number(url.searchParams.get("page")) || 1,
+          pageSize: Number(url.searchParams.get("pageSize")) || 25,
+        });
+        return sendJson(res, 200, view);
+      }
+
+      const jobCancelMatch = pathname.match(/^\/api\/audit\/jobs\/([a-f0-9-]+)\/cancel$/);
+      if (jobCancelMatch && method === "POST") {
+        const cancelled = cancelMassAuditJob(jobCancelMatch[1]);
+        if (!cancelled) return sendJson(res, 404, { error: "Tarefa de auditoria não encontrada." });
+        return sendJson(res, 200, cancelled);
       }
 
       if (pathname === "/api/fiscal/audit/batch" && method === "POST") {

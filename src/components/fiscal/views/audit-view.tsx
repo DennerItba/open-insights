@@ -1,52 +1,82 @@
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ClipboardCheck, Download, Play } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, ChevronLeft, ChevronRight, ClipboardCheck, Download, Play, Search, Square } from "lucide-react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { localApi, type AuditBatchResult } from "@/services/local-api";
+import { localApi, type MassAuditJobView } from "@/services/local-api";
 
 export function AuditView({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const [running, setRunning] = useState(false);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [filter, setFilter] = useState("todos");
-  const [pageSize, setPageSize] = useState(50);
-  const [report, setReport] = useState<AuditBatchResult | null>(null);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [starting, setStarting] = useState(false);
 
   const healthQuery = useQuery({ queryKey: ["local", "health"], queryFn: localApi.health });
 
-  async function handleRunAudit() {
-    if (running) return;
-    setRunning(true);
+  const latestQuery = useQuery({
+    queryKey: ["local", "audit-latest", filter, search, page],
+    queryFn: () => localApi.getLatestMassAudit({ filter, q: search, page, pageSize: 25 }),
+    enabled: Boolean(healthQuery.data?.configured && !activeJobId),
+  });
+
+  const jobQuery = useQuery({
+    queryKey: ["local", "audit-job", activeJobId, filter, search, page],
+    queryFn: () => localApi.getMassAuditJob(activeJobId!, { filter, q: search, page, pageSize: 25 }),
+    enabled: Boolean(activeJobId),
+    refetchInterval: (query) => (query.state.data?.status === "running" ? 800 : false),
+  });
+
+  const job: MassAuditJobView | null = activeJobId ? jobQuery.data ?? null : latestQuery.data?.job ?? null;
+  const isRunning = job?.status === "running";
+
+  useEffect(() => {
+    if (jobQuery.data?.status === "completed") {
+      toast.success(`Auditoria em massa concluída (${jobQuery.data.metrics.produtosAnalisados.toLocaleString("pt-BR")} produtos).`);
+    }
+  }, [jobQuery.data?.status]);
+
+  async function handleStart() {
+    if (starting || isRunning) return;
+    setStarting(true);
     try {
-      const res = await localApi.runAuditBatch({ filter, page: 1, pageSize });
-      setReport(res);
-      toast.success(`Triagem cadastral concluída para ${res.total} produto(s).`);
+      const started = await localApi.startMassAudit();
+      setActiveJobId(started.id);
+      setPage(1);
+      toast.info("Auditoria em massa iniciada em segundo plano (somente leitura no ANSG).");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao executar auditoria local.");
+      toast.error(err instanceof Error ? err.message : "Erro ao iniciar auditoria em massa.");
     } finally {
-      setRunning(false);
+      setStarting(false);
+    }
+  }
+
+  async function handleCancel() {
+    if (!activeJobId) return;
+    try {
+      await localApi.cancelMassAuditJob(activeJobId);
+      toast.warning("Auditoria em massa cancelada pelo operador.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Não foi possível cancelar.");
     }
   }
 
   function handleExportJson() {
-    if (!report) return;
-    const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+    if (!job) return;
+    const blob = new Blob([JSON.stringify(job, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `auditoria-fiscal-local-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `auditoria-massa-empresa-${job.companyId}-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  const ncmOk = report ? report.rows.filter((r) => r.ncm.status === "consta_na_referencia").length : 0;
-  const ncmProblema = report ? report.rows.filter((r) => r.ncm.status !== "consta_na_referencia").length : 0;
-  const gtinInvalido = report
-    ? report.rows.filter((r) => r.gtin.status === "digito_invalido" || r.gtin.status === "formato_invalido").length
-    : 0;
+  const totalPages = job ? Math.max(1, Math.ceil(job.filteredTotal / job.pageSize)) : 1;
 
   return (
     <div className="space-y-6">
@@ -55,117 +85,180 @@ export function AuditView({ onOpenSettings }: { onOpenSettings: () => void }) {
           <AlertTriangle className="size-4" />
           <AlertTitle>Conexão ANSG necessária</AlertTitle>
           <AlertDescription className="mt-2 flex items-center justify-between gap-3">
-            <span>Configure a conexão ANSG e sincronize a tabela NCM oficial para executar a auditoria cadastral.</span>
+            <span>Configure a conexão ANSG e selecione uma empresa para auditar todos os produtos cadastrados.</span>
             <Button size="sm" onClick={onOpenSettings}>Ir para Configurações</Button>
           </AlertDescription>
         </Alert>
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <ClipboardCheck className="size-4 text-primary" />
-              Auditoria Cadastral em Lote (Local — Somente Leitura)
-            </CardTitle>
-            <CardDescription>
-              Executa o motor local de triagem comparando produtos reais do ANSG com a última tabela NCM oficial do Classif. Nenhum produto é enviado à internet e nenhuma escrita é feita no ERP.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="space-y-1 text-xs font-medium">
-                <span>Recorte</span>
-                <select
-                  className="h-10 rounded-md border border-input bg-background px-3 text-sm"
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                >
-                  <option value="todos">Todos os produtos ativos</option>
-                  <option value="sem_ncm">Somente sem NCM</option>
-                  <option value="sem_ean">Somente sem EAN</option>
-                  <option value="sem_cest">Somente sem CEST</option>
-                  <option value="sem_ibscbs">Somente sem IBS/CBS</option>
-                </select>
-              </label>
-              <label className="space-y-1 text-xs font-medium">
-                <span>Tamanho do lote</span>
-                <select
-                  className="h-10 rounded-md border border-input bg-background px-3 text-sm"
-                  value={pageSize}
-                  onChange={(e) => setPageSize(Number(e.target.value))}
-                >
-                  <option value={25}>25 produtos</option>
-                  <option value={50}>50 produtos</option>
-                  <option value={100}>100 produtos</option>
-                </select>
-              </label>
-              <Button type="button" onClick={() => void handleRunAudit()} disabled={running}>
-                <Play className="size-4" />
-                {running ? "Auditando lote..." : "Executar auditoria local"}
-              </Button>
-              {report && (
-                <Button type="button" variant="outline" onClick={handleExportJson}>
-                  <Download className="size-4" />
-                  Exportar relatório JSON
-                </Button>
-              )}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <ClipboardCheck className="size-4 text-primary" />
+                  Auditoria Fiscal em Massa — Empresa {healthQuery.data.companyName || healthQuery.data.companyId}
+                </CardTitle>
+                <CardDescription>
+                  Analisa todos os produtos ativos da empresa selecionada em lotes assíncronos sem travar a interface, com barra de progresso, cancelamento e persistência isolada por empresa.
+                </CardDescription>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {!isRunning ? (
+                  <Button type="button" onClick={() => void handleStart()} disabled={starting}>
+                    <Play className="size-4" />
+                    {starting ? "Iniciando..." : "Iniciar auditoria completa"}
+                  </Button>
+                ) : (
+                  <Button type="button" variant="destructive" onClick={() => void handleCancel()}>
+                    <Square className="size-4" /> Cancelar análise
+                  </Button>
+                )}
+                {job && (
+                  <Button type="button" variant="outline" onClick={handleExportJson}>
+                    <Download className="size-4" /> Exportar JSON
+                  </Button>
+                )}
+              </div>
             </div>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            {job && (
+              <>
+                {/* Barra de Progresso */}
+                <div className="space-y-1.5 rounded-md border bg-muted/25 p-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium">
+                      Status:{" "}
+                      <Badge variant={job.status === "completed" ? "default" : job.status === "running" ? "secondary" : "destructive"}>
+                        {job.status === "running"
+                          ? "Processando..."
+                          : job.status === "completed"
+                            ? "Concluída"
+                            : job.status === "cancelled"
+                              ? "Cancelada"
+                              : "Erro"}
+                      </Badge>
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      {job.metrics.produtosAnalisados.toLocaleString("pt-BR")} / {job.metrics.totalProdutos.toLocaleString("pt-BR")} ({job.progress}%)
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full bg-primary transition-all duration-300"
+                      style={{ width: `${job.progress}%` }}
+                    />
+                  </div>
+                  {job.error && <p className="text-xs text-destructive">{job.error}</p>}
+                </div>
 
-            {report && (
-              <div className="space-y-4 pt-2">
-                <div className="grid gap-3 sm:grid-cols-4">
-                  <div className="rounded-md border p-3">
-                    <p className="text-xs text-muted-foreground">Auditados no lote</p>
-                    <p className="text-2xl font-semibold tabular-nums">{report.total}</p>
+                {/* 10 Indicadores Obrigatórios */}
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  {[
+                    { label: "Total de produtos", value: job.metrics.totalProdutos },
+                    { label: "Produtos analisados", value: job.metrics.produtosAnalisados },
+                    { label: "Sem NCM", value: job.metrics.semNcm, danger: job.metrics.semNcm > 0 },
+                    { label: "NCM formato inválido", value: job.metrics.ncmFormatoInvalido, danger: job.metrics.ncmFormatoInvalido > 0 },
+                    { label: "NCM não localizado", value: job.metrics.ncmNaoLocalizado, danger: job.metrics.ncmNaoLocalizado > 0 },
+                    { label: "EAN inválido", value: job.metrics.eanInvalido, danger: job.metrics.eanInvalido > 0 },
+                    { label: "CEST pendente", value: job.metrics.cestPendente },
+                    { label: "Classif. insuficiente", value: job.metrics.classificacaoInsuficiente },
+                    { label: "Divergências", value: job.metrics.divergenciasIdentificadas, danger: job.metrics.divergenciasIdentificadas > 0 },
+                    { label: "Aguardando revisão", value: job.metrics.aguardandoRevisao },
+                  ].map((kpi) => (
+                    <div key={kpi.label} className="rounded-md border p-2.5">
+                      <p className="text-[11px] text-muted-foreground">{kpi.label}</p>
+                      <p className={`text-xl font-bold tabular-nums ${kpi.danger ? "text-destructive" : ""}`}>
+                        {kpi.value.toLocaleString("pt-BR")}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Filtros e Pesquisa */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { id: "todos", label: "Todos" },
+                      { id: "divergencias", label: "Divergências" },
+                      { id: "sem_ncm", label: "Sem NCM" },
+                      { id: "ncm_nao_localizado", label: "NCM não localizado" },
+                      { id: "ean_invalido", label: "EAN inválido" },
+                      { id: "cest_pendente", label: "CEST pendente" },
+                    ].map((chip) => (
+                      <Button
+                        key={chip.id}
+                        size="sm"
+                        variant={filter === chip.id ? "default" : "outline"}
+                        onClick={() => {
+                          setFilter(chip.id);
+                          setPage(1);
+                        }}
+                      >
+                        {chip.label}
+                      </Button>
+                    ))}
                   </div>
-                  <div className="rounded-md border p-3">
-                    <p className="text-xs text-muted-foreground">NCM consta no Classif</p>
-                    <p className="text-2xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">{ncmOk}</p>
-                  </div>
-                  <div className="rounded-md border p-3">
-                    <p className="text-xs text-muted-foreground">NCM ausente ou fora</p>
-                    <p className="text-2xl font-semibold tabular-nums text-destructive">{ncmProblema}</p>
-                  </div>
-                  <div className="rounded-md border p-3">
-                    <p className="text-xs text-muted-foreground">GTIN inválido</p>
-                    <p className="text-2xl font-semibold tabular-nums">{gtinInvalido}</p>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      className="h-9 w-full rounded-md border border-input bg-background pl-9 pr-3 text-xs"
+                      value={search}
+                      onChange={(e) => {
+                        setSearch(e.target.value);
+                        setPage(1);
+                      }}
+                      placeholder="Filtrar resultado por código, NCM ou nome..."
+                    />
                   </div>
                 </div>
 
-                <p className="text-xs text-muted-foreground">
-                  Referência: {report.reference.published} ({report.reference.act}) · {report.notice}
-                </p>
-
+                {/* Tabela Paginada */}
                 <div className="max-h-96 overflow-auto rounded-md border">
-                  <table className="w-full text-left text-sm">
-                    <thead className="sticky top-0 border-b bg-muted/90 text-xs uppercase text-muted-foreground">
+                  <table className="w-full text-left text-xs">
+                    <thead className="sticky top-0 border-b bg-muted/90 uppercase text-muted-foreground">
                       <tr>
                         <th className="px-3 py-2">Cód.</th>
-                        <th className="px-3 py-2">Produto</th>
+                        <th className="px-3 py-2">Descrição</th>
+                        <th className="px-3 py-2">EAN</th>
                         <th className="px-3 py-2">NCM</th>
-                        <th className="px-3 py-2">Status NCM</th>
-                        <th className="px-3 py-2">GTIN</th>
-                        <th className="px-3 py-2">Decisão</th>
+                        <th className="px-3 py-2">CEST</th>
+                        <th className="px-3 py-2">Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y">
-                      {report.rows.map((row) => (
+                      {job.items.map((row) => (
                         <tr key={row.id}>
-                          <td className="px-3 py-2 font-mono text-xs">{row.id}</td>
-                          <td className="max-w-xs truncate px-3 py-2 text-xs font-medium">{row.description}</td>
-                          <td className="px-3 py-2 font-mono text-xs">{row.cadastro.ncm || "—"}</td>
+                          <td className="px-3 py-2 font-mono">{row.id}</td>
+                          <td className="max-w-xs truncate px-3 py-2 font-medium">{row.descricao}</td>
+                          <td className="px-3 py-2 font-mono">{row.ean || "—"}</td>
+                          <td className="px-3 py-2 font-mono">{row.ncm || "—"}</td>
+                          <td className="px-3 py-2 font-mono">{row.cest || "—"}</td>
                           <td className="px-3 py-2">
-                            <Badge variant={row.ncm.status === "consta_na_referencia" ? "default" : "destructive"}>
-                              {row.ncm.status}
+                            <Badge variant={row.status === "divergencia_identificada" ? "destructive" : "secondary"}>
+                              {row.status}
                             </Badge>
                           </td>
-                          <td className="px-3 py-2 text-xs text-muted-foreground">{row.gtin.status}</td>
-                          <td className="px-3 py-2 text-xs text-muted-foreground">{row.decisao}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-              </div>
+
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>
+                    Página {page} de {totalPages} ({job.filteredTotal.toLocaleString("pt-BR")} exibidos)
+                  </span>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+                      <ChevronLeft className="size-4" /> Anterior
+                    </Button>
+                    <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>
+                      Próxima <ChevronRight className="size-4" />
+                    </Button>
+                  </div>
+                </div>
+              </>
             )}
           </CardContent>
         </Card>

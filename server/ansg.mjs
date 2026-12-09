@@ -473,6 +473,27 @@ export async function searchAnsgCest(connParams, q = "") {
   });
 }
 
+export async function getAnsgCestByNcm(connParams, ncmDigits) {
+  const digits = String(ncmDigits || "").replace(/\D/g, "");
+  if (digits.length < 2) return [];
+  return withReadOnlyTx(connParams, async (tx) => {
+    const rows = await tx`
+      SELECT DISTINCT c.id_cest, c.cd_cest, c.descricao
+      FROM public.tb_ncm n
+      JOIN public.tb_cest c ON c.id_cest = n.id_cest
+      WHERE n.codigo LIKE ${`${digits}%`}
+        AND NULLIF(BTRIM(COALESCE(c.cd_cest, '')), '') IS NOT NULL
+      ORDER BY c.cd_cest ASC
+      LIMIT 30
+    `;
+    return rows.map((r) => ({
+      id: String(r.id_cest),
+      codigo: String(r.cd_cest || "").trim(),
+      descricao: String(r.descricao || "").trim(),
+    }));
+  });
+}
+
 export async function searchAnsgIbsCbs(connParams, { q = "", cst = "" } = {}) {
   const term = String(q || "").trim().slice(0, 100);
   const cstFilter = String(cst || "").trim().slice(0, 10);

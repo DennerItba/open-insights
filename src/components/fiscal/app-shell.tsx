@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { FISCAL_MODULES, MODULE_STATUS_META, type ModuleId } from "@/components/fiscal/modules";
 import { AuditView } from "@/components/fiscal/views/audit-view";
+import { ConsultaMitView } from "@/components/fiscal/views/consulta-mit-view";
 import { DashboardView } from "@/components/fiscal/views/dashboard-view";
 import { HistoryView } from "@/components/fiscal/views/history-view";
 import { NcmTablesView } from "@/components/fiscal/views/ncm-tables-view";
@@ -50,7 +51,7 @@ export function FiscalManagerApp() {
       case "dashboard":
         return <DashboardView onNavigate={setActiveId} />;
       case "consulta-fiscal":
-        return <ProductsView mode="consulta" onOpenSettings={() => setActiveId("configuracoes")} />;
+        return <ConsultaMitView onOpenSettings={() => setActiveId("configuracoes")} />;
       case "produtos":
         return <ProductsView mode="produtos" onOpenSettings={() => setActiveId("configuracoes")} />;
       case "pesquisa-ean":
