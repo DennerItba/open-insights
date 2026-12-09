@@ -58,8 +58,9 @@ async function load(){
 async function main(){
   const [cmd,arg]=process.argv.slice(2);
   if(cmd==="sync-ncm")return sync();
-  if(!["status","lookup","audit"].includes(cmd))throw Error("Uso: sync-ncm | status | lookup <NCM ou descrição> | audit <arquivo JSON>");
+  if(!["status","catalog","lookup","audit"].includes(cmd))throw Error("Uso: sync-ncm | status | lookup <NCM ou descrição> | audit <arquivo JSON>");
   const {snapshot,catalog}=await load();
+  if(cmd==="catalog")return {snapshot,catalog};
   if(cmd==="status")return {...snapshot,published:catalog.published,act:catalog.act,ageHours:Math.max(0,(Date.now()-Date.parse(snapshot.checkedAt))/3600000)};
   if(!arg)throw Error("Informe o parâmetro da consulta.");
   if(cmd==="lookup")return {reference:snapshot,results:searchNcm(catalog,arg),notice:"Tabela observada na data indicada; não certifica classificação."};

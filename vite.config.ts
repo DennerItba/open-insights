@@ -78,8 +78,58 @@ function localAnsgCompanies(): Plugin {
   };
 }
 
+
+// Ponte de desenvolvimento local. O instalador definitivo deve usar um serviço
+// de produção, não expor o servidor Vite à rede.
+function localFiscalReference(): Plugin {
+  return {
+    name: "wdtech-local-fiscal-reference",
+    apply: "serve",
+    configureServer(server) {
+      if (server.config.server.host !== "127.0.0.1") return;
+      const cli = fileURLToPath(new URL("./src/services/fiscal-local-cli.js", import.meta.url));
+      let busy = false;
+      server.middlewares.use((request, response, next) => {
+        const commands = { "/api/local/fiscal/ncm/catalog": "catalog", "/api/local/fiscal/ncm/sync": "sync-ncm" } as const;
+        const path = request.url ?? "";
+        if (!Object.hasOwn(commands, path)) return next();
+        const command = commands[path as keyof typeof commands];
+        const send = (status: number, value: unknown) => {
+          if (response.destroyed) return;
+          response.writeHead(status, {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+          });
+          response.end(JSON.stringify(value));
+        };
+        const host = request.headers.host ?? "";
+        const remote = request.socket.remoteAddress;
+        if ((remote !== "127.0.0.1" && remote !== "::ffff:127.0.0.1") ||
+            !/^127\.0\.0\.1:[0-9]{1,5}$/.test(host) ||
+            request.method !== "POST" || request.headers.origin !== "http://" + host ||
+            request.headers["x-wdtech-local"] !== "1" ||
+            (request.headers["sec-fetch-site"] && request.headers["sec-fetch-site"] !== "same-origin")) {
+          return send(403, { error: "local_only" });
+        }
+        if (busy) return send(429, { error: "busy" });
+        busy = true;
+        // Argumentos fixos, sem shell e sem dados do ERP.
+        execFile(process.execPath, ["--experimental-strip-types", cli, command], {
+          timeout: 60000, maxBuffer: 32 * 1024 * 1024, windowsHide: true, encoding: "utf8",
+        }, (error, stdout) => {
+          busy = false;
+          if (error) return send(502, { error: command === "catalog" ? "catalog_unavailable" : "sync_failed" });
+          try { return send(200, JSON.parse(stdout)); }
+          catch { return send(502, { error: "invalid_response" }); }
+        });
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  vite: { plugins: [localAnsgCompanies()] },
+  vite: { plugins: [localAnsgCompanies(), localFiscalReference()] },
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this
