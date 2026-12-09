@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { Bell, Building2, ClipboardList, Library, Plug, Settings, ShieldCheck } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { ReferenceWorkspace } from "@/components/fiscal/reference-workspace";
 import { ClassificationWorkspace } from "@/components/fiscal/classification-workspace";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -166,6 +167,7 @@ export function FiscalDashboard() {
             <AlertDescription>As consultas por empresa só são exibidas quando há uma sessão autorizada.</AlertDescription>
           </Alert>
         )}
+        <ReferenceWorkspace />
         {access.status === "signed-in" && <CompanyDashboard key={access.userId} userId={access.userId} />}
       </main>
     </div>
