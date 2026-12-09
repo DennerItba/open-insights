@@ -1,5 +1,5 @@
 // Pesquisa de referência. Não concede autorização de escrita nem prova enquadramento.
-export const NCM_OFFICIAL_URL = "https://portalunico.siscomex.gov.br/classif/api/publico/nomenclatura/download/json?perfil=PUBLICO";
+export const NCM_OFFICIAL_URL = "https://portalunico.siscomex.gov.br/classif/api/publico/nomenclatura/download/json";
 export const RTC_OFFICIAL_URL = "https://www.nfe.fazenda.gov.br/portal/listaConteudo.aspx?AspxAutoDetectCookieSupport=1&tipoConteudo=%2FNJarYc9nus%3D";
 export const NCM_MAX_BYTES = 16 * 1024 * 1024;
 export type NcmEntry = { code: string; description: string; validFrom: string; validTo: string; act: string };
