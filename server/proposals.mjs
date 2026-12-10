@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getDataDir } from "./store.mjs";
+import { normalizePositiveBigIntId } from "./ids.mjs";
 
 export const PROPOSAL_STATES = [
   "em_analise",
@@ -112,9 +113,8 @@ async function writeCompanyProposals(companyId, list, dataDir) {
 }
 
 export async function createProposal(input, dataDir = getDataDir()) {
-  const companyId = String(input.companyId || "").trim();
-  const productId = String(input.productId || "").trim();
-  if (!companyId || !productId) throw new Error("Informe companyId e productId para gerar proposta.");
+  const companyId = normalizePositiveBigIntId(input.companyId, "Identificador da empresa");
+  const productId = normalizePositiveBigIntId(input.productId, "Identificador do produto");
 
   validateFieldDependencies(input.changes);
 
@@ -207,6 +207,8 @@ export async function approveProposal(companyId, proposalId, { actor, role, isAi
   if (idx === -1) throw new Error("Proposta não encontrada para esta empresa.");
 
   const proposal = list[idx];
+  normalizePositiveBigIntId(proposal.companyId ?? companyId, "Identificador da empresa da proposta");
+  normalizePositiveBigIntId(proposal.productId, "Identificador do produto da proposta");
   if (proposal.status === "bloqueada") {
     throw new Error("Proposta bloqueada por conflito ou ambiguidade não pode ser aprovada diretamente.");
   }
