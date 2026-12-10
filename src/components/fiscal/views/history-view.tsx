@@ -1,5 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
-import { History, RefreshCw, ShieldCheck } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { History, Lock, Play, RefreshCw, RotateCcw, ShieldCheck } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -8,16 +10,43 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { localApi } from "@/services/local-api";
 
 export function HistoryView() {
+  const queryClient = useQueryClient();
+  const [busyExecId, setBusyExecId] = useState<string | null>(null);
   const logsQuery = useQuery({ queryKey: ["local", "logs", 100], queryFn: () => localApi.getLogs(100) });
   const backupsQuery = useQuery({ queryKey: ["local", "backups"], queryFn: localApi.getBackups });
+  const canRevertNow = Boolean(backupsQuery.data?.canCurrentUserExecute);
+  const blockReasons = backupsQuery.data?.blockReasons ?? [];
+
+  async function handleRevert(executionId: string, simulate: boolean) {
+    if (!simulate) {
+      const ok = window.confirm("Confirmar reversão desta execução para os valores anteriores preservados no backup?");
+      if (!ok) return;
+    }
+    setBusyExecId(executionId);
+    try {
+      const res = simulate ? await localApi.simulateRevert(executionId) : await localApi.applyRevert(executionId);
+      toast.success(res.message || (simulate ? "Simulação de reversão concluída sem conflitos." : "Reversão aplicada com sucesso."));
+      await queryClient.invalidateQueries({ queryKey: ["local"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Não foi possível executar a reversão.");
+    } finally {
+      setBusyExecId(null);
+    }
+  }
 
   return (
     <div className="space-y-6">
-      <Alert>
-        <History className="size-4" />
-        <AlertTitle>Backups de Segurança e Reversão Controlada</AlertTitle>
+      <Alert variant={canRevertNow ? "default" : "destructive"}>
+        {canRevertNow ? <History className="size-4" /> : <Lock className="size-4" />}
+        <AlertTitle>
+          Backups de Segurança e Reversão Controlada · {canRevertNow ? "Reversão autorizada nesta base" : "Reversão bloqueada (modo somente leitura)"}
+        </AlertTitle>
         <AlertDescription>
-          Cada execução de atualização preserva os valores anteriores antes de gravar no banco. A reversão verifica alterações posteriores feitas no ERP antes de restaurar os dados.
+          {canRevertNow
+            ? "Cada execução de atualização preserva os valores anteriores antes de gravar no banco. A reversão verifica alterações posteriores feitas no ERP antes de restaurar os dados."
+            : blockReasons.length > 0
+              ? blockReasons.join(" ")
+              : "A reversão no ANSG exige gravação autorizada e backup validado em 19. Configurações."}
         </AlertDescription>
       </Alert>
 
@@ -41,6 +70,7 @@ export function HistoryView() {
                     <th className="px-3 py-2">Registros</th>
                     <th className="px-3 py-2">Integridade</th>
                     <th className="px-3 py-2">Data/Hora</th>
+                    <th className="px-3 py-2 text-right">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -56,6 +86,29 @@ export function HistoryView() {
                         </Badge>
                       </td>
                       <td className="px-3 py-2 font-mono text-muted-foreground">{new Date(b.createdAt).toLocaleString("pt-BR")}</td>
+                      <td className="px-3 py-2 text-right">
+                        {b.operationType === "atualizacao" && (
+                          <div className="flex justify-end gap-1">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={!b.integrityValid || busyExecId === b.executionId}
+                              onClick={() => void handleRevert(b.executionId, true)}
+                            >
+                              <Play className="size-3.5" /> Simular
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              disabled={!canRevertNow || !b.integrityValid || busyExecId === b.executionId}
+                              title={!canRevertNow ? blockReasons.join(" ") || "Reversão bloqueada" : "Reverter valores anteriores"}
+                              onClick={() => void handleRevert(b.executionId, false)}
+                            >
+                              <RotateCcw className="size-3.5" /> Reverter
+                            </Button>
+                          </div>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -71,8 +124,8 @@ export function HistoryView() {
         <CardHeader>
           <div className="flex items-center justify-between gap-2">
             <div>
-              <CardTitle className="text-base">Logs Técnicos e de Auditoria Local</CardTitle>
-              <CardDescription>Armazenados em <code>%LOCALAPPDATA%\WDTECH\Fiscal\logs\audit.jsonl</code> (sem senhas ou credenciais).</CardDescription>
+              <CardTitle className="text-base">Histórico de Auditoria e Operações</CardTitle>
+              <CardDescription>Registro cronológico das consultas, sincronizações, aprovações e atualizações realizadas.</CardDescription>
             </div>
             <Button size="sm" variant="outline" onClick={() => void logsQuery.refetch()} disabled={logsQuery.isFetching}>
               <RefreshCw className={`size-4 ${logsQuery.isFetching ? "animate-spin" : ""}`} />

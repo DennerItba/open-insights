@@ -27,7 +27,10 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
   const [activeProposal, setActiveProposal] = useState<FiscalProposal | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const healthQuery = useQuery({ queryKey: ["local", "health"], queryFn: localApi.health });
+  const writePolicyQuery = useQuery({ queryKey: ["local", "write-policy"], queryFn: localApi.getWritePolicy });
+  const writeAuthorized = Boolean(writePolicyQuery.data?.effectiveWriteEnabled);
+  const canApplyNow = Boolean(writePolicyQuery.data?.canCurrentUserExecute);
+  const blockReasons = writePolicyQuery.data?.blockReasons ?? [];
 
   async function handleSearch() {
     if (!query.trim() || searching) return;
@@ -115,13 +118,21 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
   }
 
   async function handleApply() {
-    if (!activeProposal || busy) return;
+    if (!activeProposal || activeProposal.status !== "aprovada" || !canApplyNow || busy) return;
     setBusy(true);
     try {
       const res = await localApi.applyProposal(activeProposal.id);
-      toast.success(res.message || "Atualização aplicada.");
+      if (res.ok) {
+        setActiveProposal((prev) => (prev ? { ...prev, status: "aplicada" } : prev));
+        toast.success(res.message || "Atualização aplicada e confirmada no PostgreSQL.");
+        await queryClient.invalidateQueries({ queryKey: ["local"] });
+        if (query.trim()) {
+          const refreshed = await localApi.analyzeMit({ query: query.trim(), referenceDate: effectiveDate });
+          setMit(refreshed);
+        }
+      }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Gravação bloqueada por política de segurança.");
+      toast.error(err instanceof Error ? err.message : "Não foi possível aplicar a atualização.");
     } finally {
       setBusy(false);
     }
@@ -129,13 +140,21 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
 
   return (
     <div className="space-y-6">
-      <Alert variant={healthQuery.data?.ansgWriteEnabled ? "default" : "destructive"}>
-        <Lock className="size-4" />
+      <Alert variant={canApplyNow ? "default" : "destructive"}>
+        {canApplyNow ? <ShieldCheck className="size-4" /> : <Lock className="size-4" />}
         <AlertTitle>
-          Situação da gravação: {healthQuery.data?.ansgWriteEnabled ? "Atualização fiscal autorizada" : "Modo somente leitura (gravação protegida)"}
+          {canApplyNow
+            ? "Atualização fiscal autorizada nesta base"
+            : writeAuthorized
+              ? "Gravação autorizada na base, porém perfil atual sem permissão de execução"
+              : "Gravação bloqueada (modo somente leitura)"}
         </AlertTitle>
         <AlertDescription>
-          O fluxo completo de pesquisa, comparação em 3 colunas, geração de proposta, aprovação com hash vinculado, simulação e auditoria está operacional. A gravação direta no ANSG permanece bloqueada até autorização formal e backup PostgreSQL validado.
+          {canApplyNow
+            ? "Identidade do banco, cluster PostgreSQL e backup verificável confirmados. Propostas formalmente aprovadas podem ser simuladas e aplicadas com backup automático e reversão disponível."
+            : blockReasons.length > 0
+              ? `${blockReasons.join(" ")} O fluxo de pesquisa, comparação, geração de proposta, aprovação e simulação permanece disponível.`
+              : "A gravação permanece bloqueada até validação da identidade do banco, cluster e backup em 19. Configurações."}
         </AlertDescription>
       </Alert>
 
@@ -258,10 +277,22 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
                 <Button type="button" variant="outline" onClick={() => void handleSimulate()} disabled={!activeProposal || busy}>
                   <Play className="size-4" /> Simular correção
                 </Button>
-                <Button type="button" onClick={() => void handleApprove()} disabled={!activeProposal || activeProposal.status === "aprovada" || busy}>
+                <Button type="button" onClick={() => void handleApprove()} disabled={!activeProposal || activeProposal.status !== "aguardando_aprovacao" || busy}>
                   <CheckCircle2 className="size-4" /> Aprovar proposta
                 </Button>
-                <Button type="button" variant="destructive" onClick={() => void handleApply()} disabled={!activeProposal || busy}>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => void handleApply()}
+                  disabled={!activeProposal || activeProposal.status !== "aprovada" || !canApplyNow || busy}
+                  title={
+                    !canApplyNow
+                      ? blockReasons.join(" ") || "Gravação bloqueada"
+                      : activeProposal?.status !== "aprovada"
+                        ? "A proposta precisa estar aprovada antes de ser aplicada"
+                        : "Aplicar alteração aprovada com backup automático"
+                  }
+                >
                   <ShieldCheck className="size-4" /> Aplicar atualização
                 </Button>
                 <Button type="button" variant="outline" onClick={() => onNavigate("historico-reversao")}>
@@ -270,11 +301,18 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
               </div>
 
               {activeProposal && (
-                <div className="rounded-md border border-primary/40 bg-primary/5 p-3 text-xs">
+                <div className="rounded-md border border-primary/40 bg-primary/5 p-3 text-xs space-y-1">
                   <p className="font-semibold">
-                    Proposta {activeProposal.id.slice(0, 8)} · Status: <Badge>{activeProposal.status}</Badge> · Vigência: {activeProposal.effectiveDate}
+                    Proposta {activeProposal.id.slice(0, 8)} · Situação:{" "}
+                    <Badge variant={activeProposal.status === "aplicada" ? "default" : "secondary"}>
+                      {activeProposal.status === "aprovada"
+                        ? "Aprovada (aguardando aplicação — ainda não gravada no ANSG)"
+                        : activeProposal.status === "aplicada"
+                          ? "Aplicada e confirmada no ANSG"
+                          : activeProposal.status}
+                    </Badge>{" "}
+                    · Vigência: {activeProposal.effectiveDate}
                   </p>
-                  <p className="mt-1 font-mono text-[11px] text-muted-foreground">Hash da proposta: {activeProposal.proposalHash}</p>
                 </div>
               )}
             </div>

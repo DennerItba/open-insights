@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Lock, Play, ShieldAlert, XCircle } from "lucide-react";
+import { CheckCircle2, Lock, Play, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -24,7 +24,7 @@ export function MassUpdateView() {
     try {
       if (action === "approve") {
         await localApi.approveProposal(id);
-        toast.success("Proposta aprovada com hash vinculado.");
+        toast.success("Proposta aprovada e pronta para aplicação controlada.");
       } else if (action === "reject") {
         await localApi.rejectProposal(id, "Rejeitada na fila de aprovação.");
         toast.info("Proposta rejeitada.");
@@ -32,8 +32,8 @@ export function MassUpdateView() {
         const sim = await localApi.simulateProposal(id);
         toast.success(sim.message);
       } else {
-        await localApi.applyProposal(id);
-        toast.success("Atualização aplicada.");
+        const res = await localApi.applyProposal(id);
+        toast.success(res.message || "Atualização aplicada e confirmada no PostgreSQL.");
       }
       await queryClient.invalidateQueries({ queryKey: ["local"] });
     } catch (err) {
@@ -44,16 +44,22 @@ export function MassUpdateView() {
   }
 
   const data = proposalsQuery.data;
+  const canApplyNow = Boolean(data?.canCurrentUserExecute);
+  const blockReasons = data?.blockReasons ?? [];
 
   return (
     <div className="space-y-6">
-      <Alert variant={data?.erpWriteEnabled ? "default" : "destructive"}>
-        <Lock className="size-4" />
+      <Alert variant={canApplyNow ? "default" : "destructive"}>
+        {canApplyNow ? <ShieldCheck className="size-4" /> : <Lock className="size-4" />}
         <AlertTitle>
-          Fila de Aprovação e Atualização em Massa · {data?.erpWriteEnabled ? "Gravação autorizada" : "Modo somente leitura"}
+          Fila de Aprovação e Atualização em Massa · {canApplyNow ? "Atualização fiscal autorizada" : "Gravação bloqueada (modo somente leitura)"}
         </AlertTitle>
         <AlertDescription>
-          Gerencie propostas fiscais com os 13 estados de governança (análise, revisão, aprovação, vigência futura, execução, aplicada e revertida). Apenas perfil <strong>administrador</strong> pode aprovar.
+          {canApplyNow
+            ? "Identidade do banco, cluster e backup confirmados. Propostas aprovadas aguardam aplicação explícita e não alteram o ANSG até serem executadas."
+            : blockReasons.length > 0
+              ? blockReasons.join(" ")
+              : "A gravação em massa permanece bloqueada até validação da base autorizada e backup em 19. Configurações."}
         </AlertDescription>
       </Alert>
 
@@ -61,8 +67,8 @@ export function MassUpdateView() {
         {[
           { label: "Total de propostas", value: data?.total ?? 0 },
           { label: "Aguardando aprovação", value: data?.counts?.["aguardando_aprovacao"] ?? 0 },
-          { label: "Aprovadas", value: data?.counts?.["aprovada"] ?? 0 },
-          { label: "Vigência futura", value: data?.counts?.["programada_vigencia_futura"] ?? 0 },
+          { label: "Aprovadas (não gravadas)", value: data?.counts?.["aprovada"] ?? 0 },
+          { label: "Aplicadas no ANSG", value: data?.counts?.["aplicada"] ?? 0 },
           { label: "Bloqueadas / Falha", value: (data?.counts?.["bloqueada"] ?? 0) + (data?.counts?.["falha"] ?? 0) },
         ].map((kpi) => (
           <Card key={kpi.label}>
@@ -122,8 +128,8 @@ export function MassUpdateView() {
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 font-mono">{p.effectiveDate}</td>
                       <td className="px-3 py-2.5">
-                        <Badge variant={p.status === "aprovada" || p.status === "aplicada" ? "default" : p.status === "bloqueada" || p.status === "rejeitada" ? "destructive" : "secondary"}>
-                          {p.status}
+                        <Badge variant={p.status === "aplicada" ? "default" : p.status === "bloqueada" || p.status === "rejeitada" ? "destructive" : "secondary"}>
+                          {p.status === "aprovada" ? "Aprovada (aguardando aplicação)" : p.status === "aplicada" ? "Aplicada no ANSG" : p.status}
                         </Badge>
                       </td>
                       <td className="px-3 py-2.5 text-right">
@@ -143,7 +149,13 @@ export function MassUpdateView() {
                               <Button size="sm" variant="outline" disabled={busyId === p.id} onClick={() => void handleAction(p.id, "simulate")}>
                                 <Play className="size-3.5" /> Simular
                               </Button>
-                              <Button size="sm" variant="destructive" disabled={busyId === p.id} onClick={() => void handleAction(p.id, "apply")}>
+                              <Button
+                                size="sm"
+                                variant="destructive"
+                                disabled={!canApplyNow || busyId === p.id}
+                                title={!canApplyNow ? blockReasons.join(" ") || "Gravação bloqueada" : "Aplicar alteração aprovada no ANSG"}
+                                onClick={() => void handleAction(p.id, "apply")}
+                              >
                                 Aplicar
                               </Button>
                             </>

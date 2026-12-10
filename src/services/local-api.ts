@@ -788,9 +788,14 @@ export const localApi = {
       sha256: string;
     }>("/api/library/process", { method: "POST", body: JSON.stringify(payload) }),
   getProposals: (status = "todos") =>
-    requestJson<{ total: number; counts: Record<string, number>; items: FiscalProposal[]; erpWriteEnabled: boolean }>(
-      `/api/proposals?status=${encodeURIComponent(status)}`,
-    ),
+    requestJson<{
+      total: number;
+      counts: Record<string, number>;
+      items: FiscalProposal[];
+      erpWriteEnabled: boolean;
+      canCurrentUserExecute?: boolean;
+      blockReasons?: string[];
+    }>(`/api/proposals?status=${encodeURIComponent(status)}`),
   createProposal: (payload: Record<string, unknown>) =>
     requestJson<FiscalProposal>("/api/proposals", { method: "POST", body: JSON.stringify(payload) }),
   approveProposal: (id: string) =>
@@ -810,7 +815,23 @@ export const localApi = {
       `/api/proposals/${encodeURIComponent(id)}/apply`,
       { method: "POST" },
     ),
-  getBackups: () => requestJson<{ backups: BackupRecordView[]; erpWriteEnabled: boolean }>("/api/backups"),
+  getBackups: () =>
+    requestJson<{
+      backups: BackupRecordView[];
+      erpWriteEnabled: boolean;
+      canCurrentUserExecute?: boolean;
+      blockReasons?: string[];
+    }>("/api/backups"),
+  simulateRevert: (executionId: string) =>
+    requestJson<{ ok: boolean; dryRun: boolean; conflicts?: unknown[]; message?: string }>(
+      `/api/revert/${encodeURIComponent(executionId)}/simulate`,
+      { method: "POST" },
+    ),
+  applyRevert: (executionId: string) =>
+    requestJson<{ ok: boolean; dryRun: boolean; message?: string }>(
+      `/api/revert/${encodeURIComponent(executionId)}/apply`,
+      { method: "POST" },
+    ),
   getDiagnostics: (checkSources = false) =>
     requestJson<SystemDiagnostics>(`/api/diagnostics${checkSources ? "?sources=1" : ""}`),
   getWritePolicy: () => requestJson<WritePolicyStatus>("/api/write-policy"),
@@ -907,7 +928,10 @@ export type WritePolicyStatus = {
     mtime: string;
   } | null;
   identityMatches: boolean;
+  backupValid?: boolean;
   effectiveWriteEnabled: boolean;
+  canCurrentUserExecute?: boolean;
+  blockReasons?: string[];
 };
 
 export type PgBackupVerification = {

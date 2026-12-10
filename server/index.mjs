@@ -163,6 +163,58 @@ async function getNcmIndex(dataDir) {
   }
 }
 
+async function resolveEffectiveWriteState(dataDir) {
+  const policy = await loadWritePolicy(dataDir);
+  const latestBackup = await findLatestPgBackup(dataDir);
+  const sess = await loadSession(dataDir);
+  let liveIdentity = null;
+  try {
+    const params = await resolveSavedAnsgParams(dataDir);
+    liveIdentity = await getAnsgDatabaseIdentity(params);
+  } catch {
+    // ANSG pode estar desconectado
+  }
+
+  const identityMatches = Boolean(
+    liveIdentity &&
+      policy.authorizedFingerprint &&
+      liveIdentity.fingerprint === policy.authorizedFingerprint &&
+      Boolean(policy.authorizedClusterId) &&
+      liveIdentity.clusterId === policy.authorizedClusterId,
+  );
+  const backupValid = Boolean(latestBackup && latestBackup.sizeMB > 0);
+  const policyEnabled = isErpWriteEnabled() || Boolean(policy.enabled);
+  const effectiveWriteEnabled = Boolean(policyEnabled && identityMatches && backupValid);
+  const canCurrentUserExecute = Boolean(effectiveWriteEnabled && sess.permissions?.executeUpdate);
+
+  const blockReasons = [];
+  if (!policyEnabled) {
+    blockReasons.push("Gravação fiscal desabilitada nas Configurações.");
+  }
+  if (!liveIdentity) {
+    blockReasons.push("Conexão com o banco ANSG não confirmada.");
+  } else if (!identityMatches) {
+    blockReasons.push("Identidade do banco ou Cluster ID PostgreSQL não corresponde à base autorizada.");
+  }
+  if (!backupValid) {
+    blockReasons.push("Backup PostgreSQL verificável não localizado.");
+  }
+  if (!sess.permissions?.executeUpdate) {
+    blockReasons.push(`Perfil atual (${sess.roleLabel || sess.role}) não possui permissão para aplicar alterações.`);
+  }
+
+  return {
+    policy,
+    liveIdentity,
+    latestBackup,
+    identityMatches,
+    backupValid,
+    effectiveWriteEnabled,
+    canCurrentUserExecute,
+    blockReasons,
+  };
+}
+
 export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir } = {}) {
   const commit = getGitCommit();
   let healthAnsgCache = { checkedAt: 0, connected: false, companyRazaoSocial: "", companyCnpj: "" };
@@ -906,9 +958,12 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const cfg = await loadConfig(dataDir);
         const companyId = url.searchParams.get("companyId") || cfg.companyId || "local";
         const status = url.searchParams.get("status") || "todos";
+        const ws = await resolveEffectiveWriteState(dataDir);
         return sendJson(res, 200, {
           ...(await listProposals(companyId, { status }, dataDir)),
-          erpWriteEnabled: isErpWriteEnabled(),
+          erpWriteEnabled: ws.effectiveWriteEnabled,
+          canCurrentUserExecute: ws.canCurrentUserExecute,
+          blockReasons: ws.blockReasons,
         });
       }
 
@@ -963,19 +1018,28 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const sess = await loadSession(dataDir);
         const companyId = cfg.companyId || "local";
 
-        const wp = await loadWritePolicy(dataDir);
+        const ws = await resolveEffectiveWriteState(dataDir);
+        if (!dryRun && !ws.effectiveWriteEnabled) {
+          return sendJson(res, 403, {
+            error: `Gravação bloqueada pela política de segurança: ${ws.blockReasons.join(" ")}`,
+            blockReasons: ws.blockReasons,
+          });
+        }
         const effectiveWriteEnv = {
           ...process.env,
-          ERP_WRITE_ENABLED: isErpWriteEnabled() || wp.enabled ? "true" : "false",
+          ERP_WRITE_ENABLED: ws.effectiveWriteEnabled ? "true" : "false",
         };
         let executor;
         try {
           const params = await resolveSavedAnsgParams(dataDir);
           executor = createAnsgTransactionalExecutor(params, {
-            authorizedFingerprint: process.env.ERP_AUTHORIZED_DB_FINGERPRINT || wp.authorizedFingerprint || "",
-            authorizedClusterId: wp.authorizedClusterId || "",
+            authorizedFingerprint: process.env.ERP_AUTHORIZED_DB_FINGERPRINT || ws.policy.authorizedFingerprint || "",
+            authorizedClusterId: ws.policy.authorizedClusterId || "",
           });
         } catch {
+          if (!dryRun) {
+            return sendJson(res, 400, { error: "Conecte-se ao ANSG e confirme a identidade da base em Configurações antes de aplicar." });
+          }
           executor = {
             async readCurrentProduct(empId) {
               const list = await listProposals(empId, {}, dataDir);
@@ -1006,9 +1070,14 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
       if (pathname === "/api/backups" && method === "GET") {
         const cfg = await loadConfig(dataDir);
-        const wp = await loadWritePolicy(dataDir);
+        const ws = await resolveEffectiveWriteState(dataDir);
         const backups = await listBackups(cfg.companyId || undefined, dataDir);
-        return sendJson(res, 200, { backups, erpWriteEnabled: isErpWriteEnabled() || wp.enabled });
+        return sendJson(res, 200, {
+          backups,
+          erpWriteEnabled: ws.effectiveWriteEnabled,
+          canCurrentUserExecute: ws.canCurrentUserExecute,
+          blockReasons: ws.blockReasons,
+        });
       }
 
       if (pathname === "/api/company/profile" && method === "GET") {
@@ -1045,28 +1114,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/write-policy" && method === "GET") {
-        const policy = await loadWritePolicy(dataDir);
-        const latestBackup = await findLatestPgBackup(dataDir);
-        let liveIdentity = null;
-        try {
-          const params = await resolveSavedAnsgParams(dataDir);
-          liveIdentity = await getAnsgDatabaseIdentity(params);
-        } catch {
-          // ANSG may not be connected yet
-        }
-        const identityMatches = Boolean(
-          liveIdentity &&
-          policy.authorizedFingerprint &&
-          liveIdentity.fingerprint === policy.authorizedFingerprint &&
-          (!policy.authorizedClusterId || liveIdentity.clusterId === policy.authorizedClusterId),
-        );
-        return sendJson(res, 200, {
-          policy,
-          liveIdentity,
-          latestBackup,
-          identityMatches,
-          effectiveWriteEnabled: isErpWriteEnabled() || (policy.enabled && identityMatches),
-        });
+        const ws = await resolveEffectiveWriteState(dataDir);
+        return sendJson(res, 200, ws);
       }
 
       if (pathname === "/api/write-policy/verify-backup" && method === "POST") {
@@ -1139,14 +1188,20 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const sess = await loadSession(dataDir);
         const companyId = cfg.companyId || "local";
         const params = await resolveSavedAnsgParams(dataDir);
-        const wp = await loadWritePolicy(dataDir);
+        const ws = await resolveEffectiveWriteState(dataDir);
+        if (!dryRun && !ws.effectiveWriteEnabled) {
+          return sendJson(res, 403, {
+            error: `Reversão bloqueada pela política de segurança: ${ws.blockReasons.join(" ")}`,
+            blockReasons: ws.blockReasons,
+          });
+        }
         const effectiveWriteEnv = {
           ...process.env,
-          ERP_WRITE_ENABLED: isErpWriteEnabled() || wp.enabled ? "true" : "false",
+          ERP_WRITE_ENABLED: ws.effectiveWriteEnabled ? "true" : "false",
         };
         const executor = createAnsgTransactionalExecutor(params, {
-          authorizedFingerprint: process.env.ERP_AUTHORIZED_DB_FINGERPRINT || wp.authorizedFingerprint || "",
-          authorizedClusterId: wp.authorizedClusterId || "",
+          authorizedFingerprint: process.env.ERP_AUTHORIZED_DB_FINGERPRINT || ws.policy.authorizedFingerprint || "",
+          authorizedClusterId: ws.policy.authorizedClusterId || "",
         });
         const result = await revertExecution({
           executionId: execId,
