@@ -95,7 +95,44 @@ export async function applyApprovedProposal({
     );
   }
 
-  // 5. Backup obrigatório e verificação SHA-256 ANTES de tocar o banco
+  // 5. Inspecionar contexto de grade compartilhada (quando altera cstIbsCbs / cClassTrib) e criar backup obrigatório ANTES de tocar o banco
+  const hasGradeChanges = proposal.changes.some((c) => c.field === "cstIbsCbs" || c.field === "cClassTrib");
+  const preGradeContext =
+    hasGradeChanges && typeof executor.inspectGradeContext === "function"
+      ? await executor.inspectGradeContext(companyId, proposal.productId)
+      : null;
+
+  const backupRecords = [];
+  for (const c of proposal.changes) {
+    if ((c.field === "cstIbsCbs" || c.field === "cClassTrib") && preGradeContext?.activeLines?.length) {
+      for (const line of preGradeContext.activeLines) {
+        backupRecords.push({
+          productId: proposal.productId,
+          table: "public.fs_grade_trib_aliq",
+          primaryKey: { id_grade_trib_aliq: line.idGradeTribAliq },
+          field: c.field,
+          beforeValue: c.field === "cstIbsCbs" ? line.cstIbsCbs : line.cClassTrib,
+          afterValue: c.afterValue,
+          idGradeTrib: preGradeContext.idGradeTrib,
+          idGradeTribAliq: line.idGradeTribAliq,
+          beforeCstId: line.idCstIbsCbs,
+          beforeClassTribId: line.idClassTrib,
+          sharedProductsCount: preGradeContext.sharedProductsCount,
+          sharedCompanies: preGradeContext.sharedCompanies,
+        });
+      }
+    } else {
+      backupRecords.push({
+        productId: proposal.productId,
+        table: c.table,
+        primaryKey: { id_emp: companyId, id_prod: proposal.productId },
+        field: c.field,
+        beforeValue: c.beforeValue,
+        afterValue: c.afterValue,
+      });
+    }
+  }
+
   const executionId = randomUUID();
   const backupMeta = await createMandatoryBackup(
     {
@@ -106,14 +143,7 @@ export async function applyApprovedProposal({
       legalBasis: proposal.legalBasis,
       ruleVersion: proposal.ruleVersion,
       operationType: "atualizacao_individual",
-      records: proposal.changes.map((c) => ({
-        productId: proposal.productId,
-        table: c.table,
-        primaryKey: { id_emp: companyId, id_prod: proposal.productId },
-        field: c.field,
-        beforeValue: c.beforeValue,
-        afterValue: c.afterValue,
-      })),
+      records: backupRecords,
     },
     dataDir,
   );
@@ -129,8 +159,38 @@ export async function applyApprovedProposal({
       changes: proposal.changes,
       expectedRows: 1,
     });
-    if (txResult.affectedRows !== 1) {
-      throw new Error(`Quantidade inesperada de registros afetados (${txResult.affectedRows}, esperado 1). Transação revertida.`);
+    const expectedTotal = txResult.expectedAffectedRows ?? 1;
+    if (txResult.affectedRows !== expectedTotal) {
+      throw new Error(`Quantidade inesperada de registros afetados (${txResult.affectedRows}, esperado ${expectedTotal}). Transação revertida.`);
+    }
+
+    // 6b. Se houve alteração em grade tributária, registrar os IDs posteriores reais no backup de confirmação
+    if (txResult.gradeAudit?.affectedLines?.length) {
+      const enrichedRecords = backupRecords.map((rec) => {
+        if (!rec.idGradeTribAliq) return rec;
+        const match = txResult.gradeAudit.affectedLines.find((l) => l.idGradeTribAliq === rec.idGradeTribAliq);
+        if (!match) return rec;
+        return {
+          ...rec,
+          afterCstId: match.afterCstId,
+          afterClassTribId: match.afterClassTribId,
+        };
+      });
+      await createMandatoryBackup(
+        {
+          executionId,
+          companyId,
+          approvalId: proposal.approval.approvalId,
+          actor,
+          legalBasis: proposal.legalBasis,
+          ruleVersion: proposal.ruleVersion,
+          operationType: "atualizacao_individual",
+          result: "aplicada_confirmada",
+          records: enrichedRecords,
+        },
+        dataDir,
+      );
+      await verifyBackupIntegrity(executionId, dataDir);
     }
 
     // 7. Conferir valores efetivamente gravados
@@ -162,6 +222,7 @@ export async function applyApprovedProposal({
       proposalId,
       productId: proposal.productId,
       affectedRows: txResult.affectedRows,
+      gradeAudit: txResult.gradeAudit ?? null,
     };
   } catch (error) {
     const msg = error instanceof Error ? error.message : "Falha na transação de gravação.";
@@ -190,10 +251,51 @@ export async function revertExecution({
     throw new Error("Isolamento de empresa: este backup pertence a outra empresa.");
   }
 
-  // Verificar conflitos posteriores no ERP
+  // Verificar conflitos posteriores no ERP (inclusive linha-a-linha em fs_grade_trib_aliq)
   const conflicts = [];
   const revertPlan = [];
+  const gradeLineRevertMap = new Map();
+
   for (const rec of backup.records) {
+    if (rec.idGradeTribAliq && typeof executor.inspectGradeContext === "function") {
+      const gradeCtx = await executor.inspectGradeContext(companyId, rec.productId);
+      const liveLine = gradeCtx?.activeLines?.find((l) => l.idGradeTribAliq === rec.idGradeTribAliq);
+      const liveVal = liveLine ? String(rec.field === "cstIbsCbs" ? liveLine.cstIbsCbs : liveLine.cClassTrib).trim() : "";
+      const expectedAfter = String(rec.afterValue ?? "").trim();
+      if (!liveLine || liveVal !== expectedAfter) {
+        conflicts.push({
+          productId: rec.productId,
+          idGradeTribAliq: rec.idGradeTribAliq,
+          field: rec.field,
+          expectedAfter,
+          liveVal,
+          originalBefore: rec.beforeValue,
+        });
+      } else {
+        revertPlan.push({
+          productId: rec.productId,
+          table: rec.table,
+          primaryKey: { id_grade_trib_aliq: rec.idGradeTribAliq },
+          idGradeTrib: rec.idGradeTrib,
+          idGradeTribAliq: rec.idGradeTribAliq,
+          field: rec.field,
+          beforeValue: liveVal,
+          afterValue: rec.beforeValue,
+        });
+        if (!gradeLineRevertMap.has(rec.idGradeTribAliq)) {
+          gradeLineRevertMap.set(rec.idGradeTribAliq, {
+            idGradeTribAliq: rec.idGradeTribAliq,
+            productId: rec.productId,
+            restoreCstId: rec.beforeCstId ?? null,
+            restoreClassTribId: rec.beforeClassTribId ?? null,
+            expectedCurrentCstId: rec.afterCstId,
+            expectedCurrentClassTribId: rec.afterClassTribId,
+          });
+        }
+      }
+      continue;
+    }
+
     const current = await executor.readCurrentProduct(companyId, rec.productId);
     const liveVal = String(current?.[rec.field] ?? "").trim();
     const expectedAfter = String(rec.afterValue ?? "").trim();
@@ -209,6 +311,7 @@ export async function revertExecution({
       revertPlan.push({
         productId: rec.productId,
         table: rec.table,
+        primaryKey: { id_emp: companyId, id_prod: rec.productId },
         field: rec.field,
         beforeValue: liveVal,
         afterValue: rec.beforeValue,
@@ -259,18 +362,36 @@ export async function revertExecution({
       records: revertPlan.map((p) => ({
         productId: p.productId,
         table: p.table,
-        primaryKey: { id_emp: companyId, id_prod: p.productId },
+        primaryKey: p.primaryKey || { id_emp: companyId, id_prod: p.productId },
         field: p.field,
         beforeValue: p.beforeValue,
         afterValue: p.afterValue,
+        ...(p.idGradeTrib ? { idGradeTrib: p.idGradeTrib } : {}),
+        ...(p.idGradeTribAliq ? { idGradeTribAliq: p.idGradeTribAliq } : {}),
       })),
     },
     dataDir,
   );
 
-  // Agrupar por produto e reverter em transação
+  // Reverter linhas de grade tributária (fs_grade_trib_aliq) pelos IDs exatos
+  if (gradeLineRevertMap.size > 0) {
+    const lines = [...gradeLineRevertMap.values()];
+    const firstProdId = lines[0].productId;
+    const tx = await executor.applyInTransaction({
+      companyId,
+      productId: firstProdId,
+      revertGradeLines: lines,
+    });
+    const expectedTotal = tx.expectedAffectedRows ?? lines.length;
+    if (tx.affectedRows !== expectedTotal) {
+      throw new Error(`Falha ao reverter linhas da grade tributária: registros afetados divergentes (${tx.affectedRows} != ${expectedTotal}).`);
+    }
+  }
+
+  // Reverter demais campos (ex: NCM em eq_prod) agrupados por produto
   const byProduct = new Map();
   for (const p of revertPlan) {
+    if (p.idGradeTribAliq) continue;
     const arr = byProduct.get(p.productId) || [];
     arr.push(p);
     byProduct.set(p.productId, arr);
