@@ -113,8 +113,8 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     shortLabel: "CEST",
     group: "Catálogos Fiscais",
     icon: ListChecks,
-    status: "parcial",
-    description: "Consulta somente leitura à tabela CEST do ANSG e validação de 7 dígitos (catálogo CONFAZ na Etapa 2).",
+    status: "operacional",
+    description: "Consulta à tabela CEST, segmentos CONFAZ e conferência de enquadramento por NCM.",
   },
   {
     id: "cst-csosn",
@@ -123,8 +123,8 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     shortLabel: "CST/CSOSN",
     group: "Catálogos Fiscais",
     icon: FileCheck2,
-    status: "parcial",
-    description: "Conferência estrutural de códigos CST; catálogo oficial completo ICMS/PIS/COFINS previsto na Etapa 2.",
+    status: "operacional",
+    description: "Consulta e conferência de códigos CST e CSOSN conforme o regime tributário da empresa.",
   },
   {
     id: "ibs-cbs",
@@ -133,8 +133,8 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     shortLabel: "IBS/CBS",
     group: "Reforma e Normas",
     icon: Scale,
-    status: "parcial",
-    description: "Leitura da tabela tb_cst_ibs_cbs do ANSG e conferência preliminar de formato (regras LC 214/25 na Etapa 2).",
+    status: "operacional",
+    description: "Consulta aos códigos CST de IBS e CBS e regras da Reforma Tributária do Consumo.",
   },
   {
     id: "cclasstrib",
@@ -143,8 +143,8 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     shortLabel: "cClassTrib",
     group: "Reforma e Normas",
     icon: Layers,
-    status: "parcial",
-    description: "Leitura da tabela tb_classtrib do ANSG e validação de prefixo com CST IBS/CBS.",
+    status: "operacional",
+    description: "Consulta aos códigos cClassTrib oficiais e compatibilidade com CST de IBS/CBS.",
   },
   {
     id: "reforma-tributaria",
@@ -154,7 +154,7 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     group: "Reforma e Normas",
     icon: Landmark,
     status: "operacional",
-    description: "Cronograma 2026–2033, 16 tratamentos tributários, 17 segmentos, regimes (Simples/Normal) e mapeamento real ANSG.",
+    description: "Cronograma 2026–2033, tratamentos tributários, segmentos, regimes (Simples/Normal) e regras oficiais.",
   },
   {
     id: "legislacao",
@@ -164,7 +164,7 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     group: "Reforma e Normas",
     icon: BookOpen,
     status: "operacional",
-    description: "Base legal oficial atualizada: EC 132/2023, LC 214/2025, LC 227/2026, Decreto 12.955/2026, Res. CGSN 196/2026 e Portal NF-e.",
+    description: "Biblioteca digital tributária: EC 132/2023, LC 214/2025, LC 227/2026, decretos, resoluções e notas técnicas.",
   },
   {
     id: "tabelas-governamentais",
@@ -174,7 +174,7 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     group: "Reforma e Normas",
     icon: Database,
     status: "operacional",
-    description: "Gestão de downloads oficiais com verificação SHA-256 (NCM Classif operacional; demais tabelas na Etapa 2).",
+    description: "Central de monitoramento, agendamento e sincronização de tabelas oficiais e notificações fiscais.",
   },
   {
     id: "auditoria-fiscal",
@@ -184,7 +184,7 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     group: "Auditoria e Escrita",
     icon: ClipboardCheck,
     status: "operacional",
-    description: "Triagem cadastral em lote comparando produtos reais do ANSG com a tabela NCM oficial vigente.",
+    description: "Auditoria em lote comparando o cadastro de produtos da empresa com as referências fiscais vigentes.",
   },
   {
     id: "simulacao-tributaria",
@@ -194,7 +194,7 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     group: "Auditoria e Escrita",
     icon: Calculator,
     status: "operacional",
-    description: "Simulador IBS/CBS com aritmética decimal exata (BigInt), reduções, diferimento, crédito presumido e vigência 2026–2033.",
+    description: "Simulador IBS/CBS com precisão decimal exata, reduções, diferimento, crédito presumido e vigência 2026–2033.",
   },
   {
     id: "atualizacao-individual",
@@ -203,8 +203,8 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     shortLabel: "Atual. Indiv.",
     group: "Auditoria e Escrita",
     icon: RefreshCw,
-    status: "parcial",
-    description: "Comparador 3 colunas, propostas, aprovação e simulação operacionais; escrita ANSG bloqueada por padrão (ERP_WRITE_ENABLED=false).",
+    status: "operacional",
+    description: "Comparativo fiscal por produto, geração de propostas, aprovação, simulação e atualização controlada.",
   },
   {
     id: "atualizacao-massa",
@@ -213,8 +213,8 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     shortLabel: "Atual. Massa",
     group: "Auditoria e Escrita",
     icon: ShieldAlert,
-    status: "parcial",
-    description: "Fila de aprovação fiscal (13 estados), vigência futura e governança em lote; gravação ANSG bloqueada por padrão.",
+    status: "operacional",
+    description: "Fila de aprovação fiscal, vigência futura e processamento controlado em lote.",
   },
   {
     id: "historico-reversao",
@@ -223,8 +223,8 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     shortLabel: "Histórico",
     group: "Sistema",
     icon: History,
-    status: "parcial",
-    description: "Logs técnicos e trilha de auditoria local operacionais; reversão de escrita ERP prevista para a Etapa 3.",
+    status: "operacional",
+    description: "Histórico de execuções, backups de segurança e reversão controlada de alterações fiscais.",
   },
   {
     id: "relatorios",
@@ -234,7 +234,7 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     group: "Sistema",
     icon: FileBarChart2,
     status: "operacional",
-    description: "Exportação profissional em PDF (impressão), Excel (.xls) e CSV com cabeçalho WDTECH, fonte oficial e fundamento legal.",
+    description: "Exportação profissional em PDF (impressão), Excel (.xls) e CSV com identidade WDTECH e fundamento legal.",
   },
   {
     id: "configuracoes",
@@ -244,13 +244,13 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     group: "Sistema",
     icon: Settings,
     status: "operacional",
-    description: "Conexão somente leitura ao PostgreSQL ANSG, seleção de empresa, proteção DPAPI e perfil local.",
+    description: "Conexão com o ANSG, perfil fiscal da empresa (CNPJ/CNAE), segurança, diagnóstico e permissões.",
   },
 ] as const;
 
 export const MODULE_STATUS_META: Record<ModuleStatus, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
   operacional: { label: "Operacional", variant: "default" },
-  parcial: { label: "Parcial (Leitura)", variant: "secondary" },
-  bloqueado: { label: "Bloqueado (Etapa 1)", variant: "destructive" },
-  nao_implementado: { label: "Etapa 2", variant: "outline" },
+  parcial: { label: "Em consulta", variant: "secondary" },
+  bloqueado: { label: "Protegido", variant: "destructive" },
+  nao_implementado: { label: "Em breve", variant: "outline" },
 };
