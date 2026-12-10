@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Bell, ChevronLeft, ChevronRight, Lock, Moon, ShieldCheck, Sun } from "lucide-react";
+import { Bell, ChevronLeft, ChevronRight, Lock, Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { FISCAL_MODULES, MODULE_STATUS_META, type ModuleId } from "@/components/fiscal/modules";
@@ -109,9 +109,11 @@ export function FiscalManagerApp() {
       >
         <div className="flex items-center justify-between border-b border-sidebar-border px-3 py-4">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground shadow-sm">
-              <ShieldCheck className="size-5" />
-            </div>
+            <img
+              src="/wdtech-logo.png"
+              alt="Logo WDTECH"
+              className="size-10 shrink-0 rounded-full object-contain"
+            />
             {!collapsed && (
               <div className="min-w-0">
                 <p className="truncate font-display text-sm font-bold tracking-tight text-white">WDTECH Fiscal Manager</p>

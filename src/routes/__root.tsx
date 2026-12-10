@@ -97,6 +97,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: appCss,
       },
       { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
+      { rel: "icon", href: "/wdtech-logo.png", type: "image/png", sizes: "128x128" },
+      { rel: "apple-touch-icon", href: "/wdtech-logo.png" },
     ],
   }),
   shellComponent: RootShell,
