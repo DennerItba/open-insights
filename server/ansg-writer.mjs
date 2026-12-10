@@ -26,12 +26,17 @@ export async function getAnsgDatabaseIdentity(connParams) {
     return await sql.begin(async (tx) => {
       await tx`SET TRANSACTION READ ONLY`;
       const [row] = await tx`
-        SELECT d.oid::text AS db_oid, current_database() AS database, version() AS server_version
+        SELECT
+          d.oid::text AS db_oid,
+          current_database() AS database,
+          version() AS server_version,
+          (SELECT system_identifier::text FROM pg_control_system()) AS cluster_id
         FROM pg_database d
         WHERE d.datname = current_database()
       `;
       return {
         dbOid: String(row.db_oid),
+        clusterId: String(row.cluster_id || ""),
         database: String(row.database),
         serverVersion: String(row.server_version),
         fingerprint: `${connParams.host}:${connParams.port}/${row.database}:${row.db_oid}`,
@@ -43,11 +48,11 @@ export async function getAnsgDatabaseIdentity(connParams) {
 }
 
 /**
- * Cria um executor transacional real para o ANSG, estritamente vinculado à identidade
- * da base autorizada (`authorizedFingerprint`) para impedir escrita acidental em outro banco.
+ * Executor transacional real para o ANSG, estritamente vinculado ao
+ * fingerprint (`host:port/db:oid`) E ao `clusterId` (`pg_control_system().system_identifier`).
  * Nunca desabilita triggers ou constraints do Nereus.
  */
-export function createAnsgTransactionalExecutor(connParams, { authorizedFingerprint } = {}) {
+export function createAnsgTransactionalExecutor(connParams, { authorizedFingerprint, authorizedClusterId } = {}) {
   return {
     async readCurrentProduct(companyId, productId) {
       const sql = connectAnsg(connParams);
@@ -103,12 +108,19 @@ export function createAnsgTransactionalExecutor(connParams, { authorizedFingerpr
         return await sql.begin(async (tx) => {
           await tx`SET LOCAL application_name = 'ANSETUP'`;
           const [idRow] = await tx`
-            SELECT d.oid::text AS db_oid, current_database() AS database
+            SELECT
+              d.oid::text AS db_oid,
+              current_database() AS database,
+              (SELECT system_identifier::text FROM pg_control_system()) AS cluster_id
             FROM pg_database d WHERE d.datname = current_database()
           `;
           const liveFingerprint = `${connParams.host}:${connParams.port}/${idRow.database}:${idRow.db_oid}`;
+          const liveCluster = String(idRow.cluster_id || "");
           if (liveFingerprint !== authorizedFingerprint) {
             throw new Error(`Proteção de destino: banco conectado (${liveFingerprint}) difere da base autorizada (${authorizedFingerprint}).`);
+          }
+          if (authorizedClusterId && liveCluster !== authorizedClusterId) {
+            throw new Error(`Proteção de cluster: cluster conectado (${liveCluster}) difere do cluster autorizado (${authorizedClusterId}).`);
           }
 
           let affectedRows = 0;

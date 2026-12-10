@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -9,6 +9,7 @@ import { runSystemDiagnostics } from "./diagnostics.mjs";
 import { applyApprovedProposal } from "./erp-writer.mjs";
 import { approveProposal, createProposal } from "./proposals.mjs";
 import { loadSession, ROLE_PERMISSIONS, saveSession } from "./store.mjs";
+import { disableWritePolicy, enableWritePolicy, loadWritePolicy } from "./write-policy.mjs";
 
 test("RBAC 5 perfis e Segregação de Funções (backend + bloqueio de autoaprovação por IA)", async () => {
   assert.deepEqual(Object.keys(ROLE_PERMISSIONS).sort(), [
@@ -109,6 +110,72 @@ test("Backup: verificação de espaço em disco insuficiente e Diagnóstico sem 
     assert.equal(diag.erpWriteEnabled, false);
     const serialized = JSON.stringify(diag);
     assert.ok(!serialized.includes("password\":"));
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
+  }
+});
+
+test("WritePolicy: bloqueio por padrão, exigência de administrador, Cluster ID e backup .dump", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "wdtech-wp-"));
+  try {
+    const initial = await loadWritePolicy(dir);
+    assert.equal(initial.enabled, false);
+    assert.equal(initial.authorizedFingerprint, "");
+
+    const fakeIdentity = {
+      host: "127.0.0.1",
+      port: 5432,
+      database: "ansg",
+      oid: "16398",
+      clusterId: "7456123456789012345",
+      fingerprint: "127.0.0.1:5432/ansg:16398",
+    };
+
+    // Analista não pode ativar gravação
+    await assert.rejects(
+      enableWritePolicy({ identity: fakeIdentity, companyId: "1", actor: "Ana", role: "analista_fiscal", dataDir: dir }),
+      /apenas perfil ADMINISTRADOR/i,
+    );
+
+    // Sem backup .dump deve bloquear
+    await assert.rejects(
+      enableWritePolicy({ identity: fakeIdentity, companyId: "1", actor: "Admin", role: "administrador", dataDir: dir }),
+      /Backup PostgreSQL verificável não encontrado/i,
+    );
+
+    // Cria backup sintético em pg-backups/
+    await mkdir(join(dir, "pg-backups"), { recursive: true });
+    await writeFile(join(dir, "pg-backups", "ansg-test.dump"), "PGDMP-synthetic", "utf8");
+
+    // Sem clusterId deve bloquear
+    await assert.rejects(
+      enableWritePolicy({
+        identity: { ...fakeIdentity, clusterId: "" },
+        companyId: "1",
+        actor: "Admin",
+        role: "administrador",
+        dataDir: dir,
+      }),
+      /Identidade do banco e do cluster/i,
+    );
+
+    // Com todos os pré-requisitos, ativa exclusivamente para fingerprint + clusterId
+    const enabled = await enableWritePolicy({
+      identity: fakeIdentity,
+      companyId: "1",
+      actor: "Admin",
+      role: "administrador",
+      dataDir: dir,
+    });
+    assert.equal(enabled.enabled, true);
+    assert.equal(enabled.authorizedFingerprint, "127.0.0.1:5432/ansg:16398");
+    assert.equal(enabled.authorizedClusterId, "7456123456789012345");
+    assert.ok(enabled.verifiedBackupPath?.endsWith("ansg-test.dump"));
+
+    // Bloqueio restaura modo somente leitura
+    const disabled = await disableWritePolicy({ dataDir: dir });
+    assert.equal(disabled.enabled, false);
+    assert.equal(disabled.authorizedFingerprint, "127.0.0.1:5432/ansg:16398");
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
   }

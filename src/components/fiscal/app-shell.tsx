@@ -93,7 +93,7 @@ export function FiscalManagerApp() {
       case "historico-reversao":
         return <HistoryView />;
       case "configuracoes":
-        return <SettingsView onSaved={() => setActiveId("dashboard")} />;
+        return <SettingsView onSaved={() => setActiveId("dashboard")} onNavigate={setActiveId} />;
       default:
         return <PlaceholderView module={activeModule} />;
     }
@@ -223,8 +223,28 @@ export function FiscalManagerApp() {
               </span>
             </button>
 
-            <Badge variant="outline" className="gap-1 text-xs">
-              <Lock className="size-3" /> Somente leitura ANSG
+            <Badge
+              variant={healthQuery.data?.ansgWriteEnabled ? "default" : "outline"}
+              className={`gap-1 text-xs ${
+                healthQuery.data?.ansgWriteEnabled
+                  ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                  : ""
+              }`}
+              title={
+                healthQuery.data?.ansgWriteEnabled
+                  ? "Gravação controlada autorizada exclusivamente para a base ANSG de testes confirmada"
+                  : "Modo somente leitura ativo — gravação no ANSG bloqueada"
+              }
+            >
+              {healthQuery.data?.ansgWriteEnabled ? (
+                <>
+                  <ShieldCheck className="size-3" /> Gravação controlada ANSG
+                </>
+              ) : (
+                <>
+                  <Lock className="size-3" /> Somente leitura ANSG
+                </>
+              )}
             </Badge>
 
             <Button

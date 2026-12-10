@@ -64,6 +64,13 @@ import {
   startBackgroundScheduler,
   startUpdateRun,
 } from "./update-engine.mjs";
+import {
+  disableWritePolicy,
+  enableWritePolicy,
+  findLatestPgBackup,
+  loadWritePolicy,
+  verifyOrCreatePgBackup,
+} from "./write-policy.mjs";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const projectRoot = join(__dirname, "..");
@@ -173,6 +180,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const config = await loadConfig(dataDir);
         const hasPassword = await hasProtectedPassword(dataDir);
         const ncm = await getNcmStatus(dataDir);
+        const wp = await loadWritePolicy(dataDir);
+        const writeActive = isErpWriteEnabled() || Boolean(wp.enabled && wp.authorizedFingerprint);
         return sendJson(res, 200, {
           ok: true,
           app: "WDTECH Fiscal Manager",
@@ -180,8 +189,9 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           slogan: "A tecnologia em suas mãos.",
           version,
           commit,
-          ansgWriteEnabled: isErpWriteEnabled(),
-          erpWriteEnabled: isErpWriteEnabled(),
+          ansgWriteEnabled: writeActive,
+          erpWriteEnabled: writeActive,
+          authorizedFingerprint: wp.authorizedFingerprint || null,
           configured: Boolean(config.host && config.database && config.user && hasPassword && config.companyId),
           companyName: config.companyName,
           companyId: config.companyId,
@@ -907,11 +917,17 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const sess = await loadSession(dataDir);
         const companyId = cfg.companyId || "local";
 
+        const wp = await loadWritePolicy(dataDir);
+        const effectiveWriteEnv = {
+          ...process.env,
+          ERP_WRITE_ENABLED: isErpWriteEnabled() || wp.enabled ? "true" : "false",
+        };
         let executor;
         try {
           const params = await resolveSavedAnsgParams(dataDir);
           executor = createAnsgTransactionalExecutor(params, {
-            authorizedFingerprint: process.env.ERP_AUTHORIZED_DB_FINGERPRINT || "",
+            authorizedFingerprint: process.env.ERP_AUTHORIZED_DB_FINGERPRINT || wp.authorizedFingerprint || "",
+            authorizedClusterId: wp.authorizedClusterId || "",
           });
         } catch {
           executor = {
@@ -924,7 +940,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
               return snap;
             },
             async applyInTransaction() {
-              throw new Error("Conecte-se ao ANSG e configure ERP_WRITE_ENABLED=true + ERP_AUTHORIZED_DB_FINGERPRINT.");
+              throw new Error("Conecte-se ao ANSG e ative a gravação fiscal em 19. Configurações.");
             },
           };
         }
@@ -937,14 +953,85 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           executor,
           dryRun,
           dataDir,
+          env: effectiveWriteEnv,
         });
         return sendJson(res, 200, result);
       }
 
       if (pathname === "/api/backups" && method === "GET") {
         const cfg = await loadConfig(dataDir);
+        const wp = await loadWritePolicy(dataDir);
         const backups = await listBackups(cfg.companyId || undefined, dataDir);
-        return sendJson(res, 200, { backups, erpWriteEnabled: isErpWriteEnabled() });
+        return sendJson(res, 200, { backups, erpWriteEnabled: isErpWriteEnabled() || wp.enabled });
+      }
+
+      if (pathname === "/api/write-policy" && method === "GET") {
+        const policy = await loadWritePolicy(dataDir);
+        const latestBackup = await findLatestPgBackup(dataDir);
+        let liveIdentity = null;
+        try {
+          const params = await resolveSavedAnsgParams(dataDir);
+          liveIdentity = await getAnsgDatabaseIdentity(params);
+        } catch {
+          // ANSG may not be connected yet
+        }
+        const identityMatches = Boolean(
+          liveIdentity &&
+          policy.authorizedFingerprint &&
+          liveIdentity.fingerprint === policy.authorizedFingerprint &&
+          (!policy.authorizedClusterId || liveIdentity.clusterId === policy.authorizedClusterId),
+        );
+        return sendJson(res, 200, {
+          policy,
+          liveIdentity,
+          latestBackup,
+          identityMatches,
+          effectiveWriteEnabled: isErpWriteEnabled() || (policy.enabled && identityMatches),
+        });
+      }
+
+      if (pathname === "/api/write-policy/verify-backup" && method === "POST") {
+        const body = await readJsonBody(req);
+        const params = await resolveSavedAnsgParams(dataDir);
+        const verified = await verifyOrCreatePgBackup(params, { forceNew: Boolean(body.forceNew), dataDir });
+        await appendAuditLog({
+          category: "backup",
+          action: "verificar_pg_backup",
+          message: `Backup PostgreSQL verificado (${verified.tocEntries} objetos TOC, ${verified.sizeMB} MB).`,
+        }, dataDir);
+        return sendJson(res, 200, verified);
+      }
+
+      if (pathname === "/api/write-policy/enable" && method === "POST") {
+        const sess = await loadSession(dataDir);
+        const params = await resolveSavedAnsgParams(dataDir);
+        const identity = await getAnsgDatabaseIdentity(params);
+        const updated = await enableWritePolicy({
+          identity,
+          companyId: params.companyId,
+          actor: sess.operatorName,
+          role: sess.role,
+          dataDir,
+        });
+        await appendAuditLog({
+          category: "seguranca",
+          action: "ativar_gravacao_fiscal",
+          actor: sess.operatorName,
+          message: `Gravação fiscal ativada exclusivamente para ${identity.fingerprint} (Cluster ${identity.clusterId}).`,
+        }, dataDir);
+        return sendJson(res, 200, { ok: true, policy: updated, identity });
+      }
+
+      if (pathname === "/api/write-policy/disable" && method === "POST") {
+        const sess = await loadSession(dataDir);
+        const updated = await disableWritePolicy({ dataDir });
+        await appendAuditLog({
+          category: "seguranca",
+          action: "bloquear_gravacao_fiscal",
+          actor: sess.operatorName,
+          message: "Gravação fiscal bloqueada pelo operador (modo somente leitura restaurado).",
+        }, dataDir);
+        return sendJson(res, 200, { ok: true, policy: updated });
       }
 
       if (pathname === "/api/diagnostics" && method === "GET") {
@@ -973,8 +1060,14 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const sess = await loadSession(dataDir);
         const companyId = cfg.companyId || "local";
         const params = await resolveSavedAnsgParams(dataDir);
+        const wp = await loadWritePolicy(dataDir);
+        const effectiveWriteEnv = {
+          ...process.env,
+          ERP_WRITE_ENABLED: isErpWriteEnabled() || wp.enabled ? "true" : "false",
+        };
         const executor = createAnsgTransactionalExecutor(params, {
-          authorizedFingerprint: process.env.ERP_AUTHORIZED_DB_FINGERPRINT || "",
+          authorizedFingerprint: process.env.ERP_AUTHORIZED_DB_FINGERPRINT || wp.authorizedFingerprint || "",
+          authorizedClusterId: wp.authorizedClusterId || "",
         });
         const result = await revertExecution({
           executionId: execId,
@@ -983,6 +1076,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           role: sess.role,
           executor,
           dryRun,
+          env: effectiveWriteEnv,
           dataDir,
         });
         return sendJson(res, 200, result);

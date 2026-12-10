@@ -800,4 +800,61 @@ export const localApi = {
   getBackups: () => requestJson<{ backups: BackupRecordView[]; erpWriteEnabled: boolean }>("/api/backups"),
   getDiagnostics: (checkSources = false) =>
     requestJson<SystemDiagnostics>(`/api/diagnostics${checkSources ? "?sources=1" : ""}`),
+  getWritePolicy: () => requestJson<WritePolicyStatus>("/api/write-policy"),
+  verifyPgBackup: (forceNew = false) =>
+    requestJson<PgBackupVerification>("/api/write-policy/verify-backup", {
+      method: "POST",
+      body: JSON.stringify({ forceNew }),
+    }),
+  enableWritePolicy: () =>
+    requestJson<{ ok: boolean; policy: WritePolicyStatus["policy"]; identity: WritePolicyStatus["liveIdentity"] }>(
+      "/api/write-policy/enable",
+      { method: "POST" },
+    ),
+  disableWritePolicy: () =>
+    requestJson<{ ok: boolean; policy: WritePolicyStatus["policy"] }>("/api/write-policy/disable", {
+      method: "POST",
+    }),
+};
+
+export type WritePolicyStatus = {
+  policy: {
+    enabled: boolean;
+    authorizedFingerprint: string;
+    authorizedClusterId: string;
+    authorizedDatabase: string;
+    authorizedCompanyId: string;
+    enabledBy: string | null;
+    enabledAt: string | null;
+    verifiedBackupPath: string | null;
+    verifiedBackupAt: string | null;
+    verifiedBackupTocEntries: number;
+    updatedAt: string | null;
+  };
+  liveIdentity: {
+    host: string;
+    port: number;
+    database: string;
+    oid: string;
+    clusterId: string;
+    serverVersion: string;
+    fingerprint: string;
+  } | null;
+  latestBackup: {
+    fileName: string;
+    fullPath: string;
+    sizeMB: number;
+    mtime: string;
+  } | null;
+  identityMatches: boolean;
+  effectiveWriteEnabled: boolean;
+};
+
+export type PgBackupVerification = {
+  ok: boolean;
+  dumpFile: string;
+  sizeMB: number;
+  mtime: string;
+  tocEntries: number;
+  restorableVerified: boolean;
 };

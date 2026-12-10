@@ -7,9 +7,10 @@ import { getRtcCatalogStatus } from "./rtc-catalog.mjs";
 import { getOfficialSourcesStatus } from "./sources.mjs";
 import { getDataDir, loadConfig, loadSession, readAuditLogs } from "./store.mjs";
 import { loadUpdateConfig } from "./update-engine.mjs";
+import { loadWritePolicy } from "./write-policy.mjs";
 
 export async function runSystemDiagnostics({ dataDir = getDataDir(), appVersion = "1.0.0", commit = "local", checkSources = false } = {}) {
-  const [config, hasPassword, session, disk, backups, ncm, rtc, tables, updateConfig, logs, sources] = await Promise.all([
+  const [config, hasPassword, session, disk, backups, ncm, rtc, tables, updateConfig, logs, sources, writePolicy] = await Promise.all([
     loadConfig(dataDir),
     hasProtectedPassword(dataDir),
     loadSession(dataDir),
@@ -21,7 +22,9 @@ export async function runSystemDiagnostics({ dataDir = getDataDir(), appVersion 
     loadUpdateConfig(dataDir),
     readAuditLogs(50, dataDir),
     checkSources ? getOfficialSourcesStatus({ force: true }) : getOfficialSourcesStatus({ force: false }),
+    loadWritePolicy(dataDir),
   ]);
+  const writeEnabled = isErpWriteEnabled() || Boolean(writePolicy.enabled && writePolicy.authorizedFingerprint);
 
   const corruptedBackups = backups.filter((b) => !b.integrityValid);
   const recentErrors = logs.filter((l) => l.status === "erro" || l.level === "error").slice(0, 10);
@@ -35,7 +38,7 @@ export async function runSystemDiagnostics({ dataDir = getDataDir(), appVersion 
     { id: "ncm", label: "Base Oficial NCM (Classif)", ok: Boolean(ncm.available), detail: ncm.available ? `${ncm.count} códigos · ${ncm.published}` : "Não sincronizada" },
     { id: "disk", label: "Espaço em Disco (Base Auxiliar)", ok: disk.ok, detail: disk.freeMB !== null ? `${disk.freeMB.toLocaleString("pt-BR")} MB livres` : "Indisponível" },
     { id: "backups", label: "Integridade SHA-256 dos Backups", ok: corruptedBackups.length === 0, detail: `${backups.length} backup(s) · ${corruptedBackups.length} corrompido(s)` },
-    { id: "write_gate", label: "Controle de Gravação ANSG", ok: true, detail: isErpWriteEnabled() ? "HABILITADO (ERP_WRITE_ENABLED=true)" : "BLOQUEADO POR SEGURANÇA (ERP_WRITE_ENABLED=false)" },
+    { id: "write_gate", label: "Controle de Gravação ANSG", ok: true, detail: writeEnabled ? `AUTORIZADO EXCLUSIVAMENTE PARA ${writePolicy.authorizedFingerprint || "BASE DE TESTES"}` : "BLOQUEADO POR SEGURANÇA (ERP_WRITE_ENABLED=false)" },
   ];
 
   return {
@@ -45,8 +48,8 @@ export async function runSystemDiagnostics({ dataDir = getDataDir(), appVersion 
     auxiliaryDbVersion: "schema-v1-local-sha256",
     commit,
     backendStatus: "online",
-    writeMode: isErpWriteEnabled() ? "gravacao_controlada" : "somente_leitura",
-    erpWriteEnabled: isErpWriteEnabled(),
+    writeMode: writeEnabled ? "gravacao_controlada" : "somente_leitura",
+    erpWriteEnabled: writeEnabled,
     connection: {
       host: config.host,
       port: config.port,

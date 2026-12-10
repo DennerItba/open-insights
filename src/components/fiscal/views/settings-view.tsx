@@ -1,8 +1,30 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Building2, CheckCircle2, Database, Download, Eye, EyeOff, Lock, PlugZap, RefreshCw, Save, ShieldCheck, UserCog } from "lucide-react";
+import {
+  Activity,
+  Building2,
+  CheckCircle2,
+  ClipboardCheck,
+  Database,
+  Download,
+  Eye,
+  EyeOff,
+  FileSearch,
+  HardDrive,
+  History,
+  Lock,
+  PlugZap,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  ShieldAlert,
+  ShieldCheck,
+  Unlock,
+  UserCog,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import type { FiscalModule } from "@/components/fiscal/modules";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,7 +34,13 @@ import { localApi, type AnsgCompany, type LocalSession } from "@/services/local-
 const inputClass =
   "h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60";
 
-export function SettingsView({ onSaved }: { onSaved?: () => void }) {
+export function SettingsView({
+  onSaved,
+  onNavigate,
+}: {
+  onSaved?: () => void;
+  onNavigate?: (id: FiscalModule["id"]) => void;
+}) {
   const queryClient = useQueryClient();
   const configQuery = useQuery({ queryKey: ["local", "config"], queryFn: localApi.getConfig });
   const sessionQuery = useQuery({ queryKey: ["local", "session"], queryFn: localApi.getSession });
@@ -40,8 +68,13 @@ export function SettingsView({ onSaved }: { onSaved?: () => void }) {
   const [role, setRole] = useState<LocalSession["role"]>("administrador");
   const [savingSession, setSavingSession] = useState(false);
   const [runningDiag, setRunningDiag] = useState(false);
+  const [verifyingBackup, setVerifyingBackup] = useState(false);
+  const [togglingWrite, setTogglingWrite] = useState(false);
+  const [checkingIdentity, setCheckingIdentity] = useState(false);
+  const [backupVerificationInfo, setBackupVerificationInfo] = useState<string | null>(null);
 
   const diagQuery = useQuery({ queryKey: ["local", "diagnostics"], queryFn: () => localApi.getDiagnostics(false) });
+  const writePolicyQuery = useQuery({ queryKey: ["local", "write-policy"], queryFn: localApi.getWritePolicy });
 
   useEffect(() => {
     const cfg = configQuery.data;
@@ -396,6 +429,226 @@ export function SettingsView({ onSaved }: { onSaved?: () => void }) {
           </Card>
         </div>
       </div>
+
+      {/* Liberação Controlada de Gravação Fiscal (ANSG) */}
+      <Card className="border-primary/30">
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                {writePolicyQuery.data?.effectiveWriteEnabled ? (
+                  <Unlock className="size-4 text-emerald-600" />
+                ) : (
+                  <ShieldAlert className="size-4 text-amber-600" />
+                )}
+                Liberação Controlada de Gravação Fiscal (ANSG)
+              </CardTitle>
+              <CardDescription>
+                Vincula a autorização de escrita exclusivamente à identidade real do banco PostgreSQL (host, porta, banco, OID e Cluster ID) e exige backup verificável via pg_restore.
+              </CardDescription>
+            </div>
+            <Badge
+              variant={writePolicyQuery.data?.effectiveWriteEnabled ? "default" : "secondary"}
+              className={writePolicyQuery.data?.effectiveWriteEnabled ? "bg-emerald-600 text-white" : ""}
+            >
+              {writePolicyQuery.data?.effectiveWriteEnabled ? "Gravação Autorizada (Base Confirmada)" : "Bloqueado (Somente Leitura)"}
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-md border p-2.5">
+              <p className="text-muted-foreground">Identidade Real (Fingerprint)</p>
+              <p className="font-mono font-semibold break-all">
+                {writePolicyQuery.data?.liveIdentity?.fingerprint || "ANSG não conectado"}
+              </p>
+            </div>
+            <div className="rounded-md border p-2.5">
+              <p className="text-muted-foreground">Cluster ID PostgreSQL</p>
+              <p className="font-mono font-semibold break-all">
+                {writePolicyQuery.data?.liveIdentity?.clusterId || "—"}
+              </p>
+            </div>
+            <div className="rounded-md border p-2.5">
+              <p className="text-muted-foreground">Base Autorizada</p>
+              <p className="font-mono font-semibold break-all">
+                {writePolicyQuery.data?.policy.authorizedFingerprint || "Nenhuma base autorizada"}
+              </p>
+              {writePolicyQuery.data?.policy.authorizedClusterId && (
+                <p className="mt-0.5 text-[10px] text-muted-foreground">
+                  Cluster: {writePolicyQuery.data.policy.authorizedClusterId}
+                </p>
+              )}
+            </div>
+            <div className="rounded-md border p-2.5">
+              <p className="text-muted-foreground">Backup PostgreSQL (pg_dump)</p>
+              <p className="font-mono font-semibold">
+                {writePolicyQuery.data?.latestBackup
+                  ? `${writePolicyQuery.data.latestBackup.sizeMB} MB`
+                  : "Não localizado"}
+              </p>
+              <p className="truncate text-[10px] text-muted-foreground" title={writePolicyQuery.data?.latestBackup?.fileName || ""}>
+                {writePolicyQuery.data?.latestBackup?.fileName || "Execute Verificar backup"}
+              </p>
+            </div>
+          </div>
+
+          {backupVerificationInfo && (
+            <Alert>
+              <CheckCircle2 className="size-4" />
+              <AlertTitle>Backup PostgreSQL validado</AlertTitle>
+              <AlertDescription className="text-xs">{backupVerificationInfo}</AlertDescription>
+            </Alert>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={checkingIdentity}
+              onClick={async () => {
+                setCheckingIdentity(true);
+                try {
+                  const res = await writePolicyQuery.refetch();
+                  const live = res.data?.liveIdentity;
+                  if (live) {
+                    toast.success(`Identidade confirmada: ${live.fingerprint} (Cluster ${live.clusterId}).`);
+                  } else {
+                    toast.error("Não foi possível consultar a identidade do ANSG.");
+                  }
+                } finally {
+                  setCheckingIdentity(false);
+                }
+              }}
+            >
+              <Database className="size-3.5" />
+              {checkingIdentity ? "Verificando..." : "Verificar identidade do banco autorizado"}
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={verifyingBackup}
+              onClick={async () => {
+                setVerifyingBackup(true);
+                try {
+                  const res = await localApi.verifyPgBackup(false);
+                  const shortName = res.dumpFile.split(/[\\/]/).pop() || res.dumpFile;
+                  const msg = `Arquivo ${shortName} (${res.sizeMB} MB) validado pelo pg_restore --list com ${res.tocEntries} objetos recuperáveis.`;
+                  setBackupVerificationInfo(msg);
+                  toast.success(msg);
+                  await queryClient.invalidateQueries({ queryKey: ["local", "write-policy"] });
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Falha ao verificar backup PostgreSQL.");
+                } finally {
+                  setVerifyingBackup(false);
+                }
+              }}
+            >
+              <HardDrive className="size-3.5" />
+              {verifyingBackup ? "Validando pg_restore..." : "Verificar backup"}
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              disabled={togglingWrite || Boolean(writePolicyQuery.data?.effectiveWriteEnabled)}
+              onClick={async () => {
+                const live = writePolicyQuery.data?.liveIdentity;
+                if (!live) {
+                  toast.error("Conecte-se primeiro à base ANSG de testes.");
+                  return;
+                }
+                const confirmed = window.confirm(
+                  `Confirmar ativação da gravação fiscal controlada EXCLUSIVAMENTE para:\n\n` +
+                    `Banco: ${live.fingerprint}\n` +
+                    `Cluster ID: ${live.clusterId}\n\n` +
+                    `Outros bancos continuarão estritamente bloqueados. Deseja prosseguir?`,
+                );
+                if (!confirmed) return;
+                setTogglingWrite(true);
+                try {
+                  await localApi.enableWritePolicy();
+                  toast.success(`Gravação fiscal ativada exclusivamente para ${live.fingerprint}.`);
+                  await Promise.all([
+                    queryClient.invalidateQueries({ queryKey: ["local", "write-policy"] }),
+                    queryClient.invalidateQueries({ queryKey: ["local", "health"] }),
+                    queryClient.invalidateQueries({ queryKey: ["local", "diagnostics"] }),
+                  ]);
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Não foi possível ativar a gravação fiscal.");
+                } finally {
+                  setTogglingWrite(false);
+                }
+              }}
+            >
+              <Unlock className="size-3.5" /> Ativar gravação fiscal
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={togglingWrite || !writePolicyQuery.data?.policy.enabled}
+              onClick={async () => {
+                setTogglingWrite(true);
+                try {
+                  await localApi.disableWritePolicy();
+                  toast.success("Gravação fiscal bloqueada. Aplicativo em modo somente leitura.");
+                  await Promise.all([
+                    queryClient.invalidateQueries({ queryKey: ["local", "write-policy"] }),
+                    queryClient.invalidateQueries({ queryKey: ["local", "health"] }),
+                    queryClient.invalidateQueries({ queryKey: ["local", "diagnostics"] }),
+                  ]);
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Erro ao bloquear gravação fiscal.");
+                } finally {
+                  setTogglingWrite(false);
+                }
+              }}
+            >
+              <Lock className="size-3.5" /> Bloquear gravação fiscal
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap gap-2 border-t pt-3">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => onNavigate?.("atualizacao-massa")}
+            >
+              <ClipboardCheck className="size-3.5" /> Consultar atualizações realizadas
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => onNavigate?.("historico-reversao")}
+            >
+              <RotateCcw className="size-3.5" /> Reverter alterações
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => onNavigate?.("auditoria-fiscal")}
+            >
+              <FileSearch className="size-3.5" /> Consultar auditoria
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => onNavigate?.("relatorios")}
+            >
+              <History className="size-3.5" /> Relatórios fiscais
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Diagnóstico Automático do Sistema */}
       <Card>
