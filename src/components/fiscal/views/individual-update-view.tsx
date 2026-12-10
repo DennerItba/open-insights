@@ -93,7 +93,7 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
       const approved = await localApi.approveProposal(activeProposal.id);
       setActiveProposal(approved);
       await queryClient.invalidateQueries({ queryKey: ["local"] });
-      toast.success("Proposta aprovada e vinculada ao hash SHA-256.");
+      toast.success("Proposta aprovada e pronta para aplicação controlada.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao aprovar proposta.");
     } finally {
@@ -132,7 +132,7 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
       <Alert variant={healthQuery.data?.ansgWriteEnabled ? "default" : "destructive"}>
         <Lock className="size-4" />
         <AlertTitle>
-          Controle de Segurança: {healthQuery.data?.ansgWriteEnabled ? "ERP_WRITE_ENABLED=true" : "ERP_WRITE_ENABLED=false (Gravação no ANSG bloqueada por padrão)"}
+          Situação da gravação: {healthQuery.data?.ansgWriteEnabled ? "Atualização fiscal autorizada" : "Modo somente leitura (gravação protegida)"}
         </AlertTitle>
         <AlertDescription>
           O fluxo completo de pesquisa, comparação em 3 colunas, geração de proposta, aprovação com hash vinculado, simulação e auditoria está operacional. A gravação direta no ANSG permanece bloqueada até autorização formal e backup PostgreSQL validado.

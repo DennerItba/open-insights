@@ -58,7 +58,7 @@ export function SimulatorView() {
       if (res.bloqueado) {
         toast.warning("Simulação bloqueada: confira as pendências informadas.");
       } else {
-        toast.success("Simulação calculada com aritmética decimal exata (BigInt).");
+        toast.success("Simulação tributária calculada com precisão decimal exata.");
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao simular tributação.");
@@ -75,7 +75,7 @@ export function SimulatorView() {
             <div>
               <CardTitle className="flex items-center gap-2 text-base">
                 <Calculator className="size-4 text-primary" />
-                Simulador Tributário — IBS e CBS (Precisão Decimal Exata via BigInt)
+                Simulador Tributário — IBS e CBS (Precisão Decimal Exata)
               </CardTitle>
               <CardDescription>
                 Zero ponto flutuante em valores monetários. Bloqueia cálculo conclusivo quando faltam parâmetros obrigatórios ou alíquotas futuras não definidas oficialmente.

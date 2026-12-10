@@ -200,7 +200,7 @@ export function NcmTablesView({ showGovMatrix = false }: { showGovMatrix?: boole
                 Base Nacional NCM — Receita Federal / Siscomex Classif
               </CardTitle>
               <CardDescription>
-                Download oficial com hierarquia completa (Capítulo, Posição, Subposição e Item), vigência, ato legal e histórico de versões SHA-256.
+                Download oficial com hierarquia completa (Capítulo, Posição, Subposição e Item), vigência, ato legal e histórico de versões.
               </CardDescription>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -227,7 +227,6 @@ export function NcmTablesView({ showGovMatrix = false }: { showGovMatrix?: boole
               <p className="text-xs text-muted-foreground">
                 Última verificação: {statusQuery.data.checkedAt ? new Date(statusQuery.data.checkedAt).toLocaleString("pt-BR") : "—"}
               </p>
-              <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground">SHA-256: {statusQuery.data.sha256}</p>
             </div>
           ) : manualCatalog ? (
             <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3.5 text-sm">

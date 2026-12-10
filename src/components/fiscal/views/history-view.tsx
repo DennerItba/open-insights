@@ -15,9 +15,9 @@ export function HistoryView() {
     <div className="space-y-6">
       <Alert>
         <History className="size-4" />
-        <AlertTitle>Backups Obrigatórios SHA-256, Reversão Controlada e Trilha Técnica</AlertTitle>
+        <AlertTitle>Backups de Segurança e Reversão Controlada</AlertTitle>
         <AlertDescription>
-          Cada execução de gravação gera backup íntegro SHA-256 antes de tocar o banco. A reversão verifica conflitos com alterações posteriores feitas no ERP antes de restaurar.
+          Cada execução de atualização preserva os valores anteriores antes de gravar no banco. A reversão verifica alterações posteriores feitas no ERP antes de restaurar os dados.
         </AlertDescription>
       </Alert>
 
@@ -27,7 +27,7 @@ export function HistoryView() {
             <ShieldCheck className="size-4 text-primary" />
             Backups Obrigatórios e Execuções Auditáveis ({backupsQuery.data?.backups.length ?? 0})
           </CardTitle>
-          <CardDescription>Armazenados em <code>%LOCALAPPDATA%\WDTECH\Fiscal\backups\</code> com integridade SHA-256 verificada.</CardDescription>
+          <CardDescription>Registros preservados localmente com integridade verificada para restauração segura.</CardDescription>
         </CardHeader>
         <CardContent>
           {backupsQuery.data?.backups.length ? (
@@ -52,7 +52,7 @@ export function HistoryView() {
                       <td className="px-3 py-2 font-mono">{b.recordCount}</td>
                       <td className="px-3 py-2">
                         <Badge variant={b.integrityValid ? "default" : "destructive"}>
-                          {b.integrityValid ? "SHA-256 OK" : "Corrompido"}
+                          {b.integrityValid ? "Íntegro" : "Corrompido"}
                         </Badge>
                       </td>
                       <td className="px-3 py-2 font-mono text-muted-foreground">{new Date(b.createdAt).toLocaleString("pt-BR")}</td>
@@ -62,7 +62,7 @@ export function HistoryView() {
               </table>
             </div>
           ) : (
-            <p className="text-xs text-muted-foreground">Nenhuma execução de gravação registrada nesta empresa (ERP_WRITE_ENABLED=false).</p>
+            <p className="text-xs text-muted-foreground">Nenhuma execução de atualização registrada nesta empresa até o momento.</p>
           )}
         </CardContent>
       </Card>

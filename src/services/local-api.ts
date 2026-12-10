@@ -7,6 +7,9 @@ export type HealthInfo = {
   commit: string;
   ansgWriteEnabled: boolean;
   configured: boolean;
+  connected: boolean;
+  companyRazaoSocial: string;
+  companyCnpj: string;
   companyName: string;
   companyId: string;
   ncmAvailable: boolean;

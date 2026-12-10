@@ -48,7 +48,7 @@ export function DashboardView({ onNavigate }: { onNavigate: (id: ModuleId) => vo
           <AlertTitle>Conexão com o banco ANSG ainda não configurada</AlertTitle>
           <AlertDescription className="mt-2 flex flex-wrap items-center justify-between gap-3">
             <span>
-              Configure o servidor PostgreSQL, usuário, senha (DPAPI) e empresa para carregar os indicadores reais de produtos.
+              Configure a conexão e selecione a empresa para carregar os indicadores reais de produtos.
             </span>
             <Button size="sm" onClick={() => onNavigate("configuracoes")}>
               Configurar conexão ANSG
@@ -144,7 +144,7 @@ export function DashboardView({ onNavigate }: { onNavigate: (id: ModuleId) => vo
               </Badge>
             </div>
             <CardDescription>
-              Base auxiliar local versionada com verificação de integridade SHA-256.
+              Base auxiliar local atualizada a partir da tabela oficial da Receita Federal.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -156,9 +156,6 @@ export function DashboardView({ onNavigate }: { onNavigate: (id: ModuleId) => vo
                 <p className="text-xs text-muted-foreground">Ato legal: {ncmQuery.data.act}</p>
                 <p className="text-xs text-muted-foreground">
                   Última consulta: {ncmQuery.data.checkedAt ? new Date(ncmQuery.data.checkedAt).toLocaleString("pt-BR") : "—"}
-                </p>
-                <p className="break-all font-mono text-[11px] text-muted-foreground">
-                  SHA-256: {ncmQuery.data.sha256}
                 </p>
               </div>
             ) : (

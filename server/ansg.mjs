@@ -130,6 +130,37 @@ export async function testAnsgConnection(connParams) {
   });
 }
 
+export async function getAnsgSelectedCompany(connParams, companyId) {
+  const empId = Number(companyId);
+  if (!Number.isInteger(empId) || empId <= 0) {
+    return null;
+  }
+  return withReadOnlyTx(connParams, async (tx) => {
+    const [emp] = await tx`
+      SELECT id_emp, razao, fantasia, cnpj, crt
+      FROM public.cg_emp
+      WHERE id_emp = ${empId}
+      LIMIT 1
+    `;
+    if (!emp) return null;
+    const razao = String(emp.razao || "").trim();
+    const fantasia = String(emp.fantasia || "").trim();
+    const cnpjDigits = String(emp.cnpj || "").replace(/\D/g, "");
+    const cnpjFormatted =
+      cnpjDigits.length === 14
+        ? `${cnpjDigits.slice(0, 2)}.${cnpjDigits.slice(2, 5)}.${cnpjDigits.slice(5, 8)}/${cnpjDigits.slice(8, 12)}-${cnpjDigits.slice(12, 14)}`
+        : String(emp.cnpj || "").trim();
+    return {
+      id: String(emp.id_emp),
+      razaoSocial: razao || fantasia,
+      fantasia,
+      cnpj: cnpjDigits,
+      cnpjFormatado: cnpjFormatted,
+      crt: emp.crt === null || emp.crt === undefined ? null : Number(emp.crt),
+    };
+  });
+}
+
 export async function getAnsgDashboard(connParams, companyId) {
   const empId = Number(companyId);
   if (!Number.isInteger(empId) || empId <= 0) {

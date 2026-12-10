@@ -340,7 +340,7 @@ export function ConsultaMitView({ onOpenSettings }: { onOpenSettings: () => void
 
                 {sheetTab === "historico" && (
                   <div className="space-y-1 rounded-md border p-3 text-xs text-muted-foreground">
-                    <p><strong>Referência NCM utilizada:</strong> {result.ncmSnapshot ? `SHA-256 ${result.ncmSnapshot.sha256.slice(0, 16)}… (${result.ncmSnapshot.count.toLocaleString("pt-BR")} códigos)` : "Não carregada"}</p>
+                    <p><strong>Referência NCM utilizada:</strong> {result.ncmSnapshot ? `Tabela NCM Oficial (${result.ncmSnapshot.count.toLocaleString("pt-BR")} códigos)` : "Não carregada"}</p>
                     <p><strong>Alterações propostas / aprovadas no ANSG:</strong> Nenhuma gravação executada (modo somente leitura ativo).</p>
                   </div>
                 )}

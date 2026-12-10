@@ -8,6 +8,7 @@ import {
   getAnsgCestByNcm,
   getAnsgDashboard,
   getAnsgProductDetail,
+  getAnsgSelectedCompany,
   searchAnsgCest,
   searchAnsgIbsCbs,
   searchAnsgProducts,
@@ -164,6 +165,7 @@ async function getNcmIndex(dataDir) {
 
 export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir } = {}) {
   const commit = getGitCommit();
+  let healthAnsgCache = { checkedAt: 0, connected: false, companyRazaoSocial: "", companyCnpj: "" };
 
   return http.createServer(async (req, res) => {
     if (!isLocalRequest(req)) {
@@ -183,6 +185,36 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const ncm = await getNcmStatus(dataDir);
         const wp = await loadWritePolicy(dataDir);
         const writeActive = isErpWriteEnabled() || Boolean(wp.enabled && wp.authorizedFingerprint);
+        const configured = Boolean(config.host && config.database && config.user && hasPassword && config.companyId);
+
+        let connected = false;
+        let companyRazaoSocial = "";
+        let companyCnpj = "";
+
+        if (configured) {
+          const now = Date.now();
+          if (now - healthAnsgCache.checkedAt < 15_000) {
+            connected = healthAnsgCache.connected;
+            companyRazaoSocial = healthAnsgCache.companyRazaoSocial;
+            companyCnpj = healthAnsgCache.companyCnpj;
+          } else {
+            try {
+              const params = await resolveSavedAnsgParams(dataDir);
+              const emp = await getAnsgSelectedCompany(params, params.companyId);
+              if (emp) {
+                connected = true;
+                companyRazaoSocial = emp.razaoSocial;
+                companyCnpj = emp.cnpjFormatado;
+              }
+            } catch {
+              connected = false;
+            }
+            healthAnsgCache = { checkedAt: now, connected, companyRazaoSocial, companyCnpj };
+          }
+        } else {
+          healthAnsgCache = { checkedAt: 0, connected: false, companyRazaoSocial: "", companyCnpj: "" };
+        }
+
         return sendJson(res, 200, {
           ok: true,
           app: "WDTECH Fiscal Manager",
@@ -193,8 +225,11 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           ansgWriteEnabled: writeActive,
           erpWriteEnabled: writeActive,
           authorizedFingerprint: wp.authorizedFingerprint || null,
-          configured: Boolean(config.host && config.database && config.user && hasPassword && config.companyId),
-          companyName: config.companyName,
+          configured,
+          connected,
+          companyRazaoSocial,
+          companyCnpj,
+          companyName: companyRazaoSocial || config.companyName,
           companyId: config.companyId,
           ncmAvailable: ncm.available,
         });
@@ -246,6 +281,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/config/save" && method === "POST") {
+        healthAnsgCache = { checkedAt: 0, connected: false, companyRazaoSocial: "", companyCnpj: "" };
         const body = await readJsonBody(req);
         const saved = await saveConfig({
           host: body.host,

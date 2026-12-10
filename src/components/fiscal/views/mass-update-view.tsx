@@ -50,7 +50,7 @@ export function MassUpdateView() {
       <Alert variant={data?.erpWriteEnabled ? "default" : "destructive"}>
         <Lock className="size-4" />
         <AlertTitle>
-          Fila de Aprovação e Atualização em Massa · {data?.erpWriteEnabled ? "ERP_WRITE_ENABLED=true" : "ERP_WRITE_ENABLED=false"}
+          Fila de Aprovação e Atualização em Massa · {data?.erpWriteEnabled ? "Gravação autorizada" : "Modo somente leitura"}
         </AlertTitle>
         <AlertDescription>
           Gerencie propostas fiscais com os 13 estados de governança (análise, revisão, aprovação, vigência futura, execução, aplicada e revertida). Apenas perfil <strong>administrador</strong> pode aprovar.

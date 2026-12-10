@@ -181,9 +181,7 @@ export function FiscalManagerApp() {
           {!collapsed ? (
             <div className="space-y-0.5">
               <p className="font-medium text-sidebar-foreground/90">A tecnologia em suas mãos.</p>
-              <p className="font-mono text-[10px]">
-                v{healthQuery.data?.version || "1.0.0"} · {healthQuery.data?.commit || "local"}
-              </p>
+              <p className="font-mono text-[10px]">v{healthQuery.data?.version || "1.0.0"}</p>
             </div>
           ) : (
             <p className="text-center font-mono text-[10px]">v{healthQuery.data?.version || "1.0"}</p>
@@ -204,48 +202,37 @@ export function FiscalManagerApp() {
             <p className="truncate text-xs text-muted-foreground">{activeModule.description}</p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={() => setActiveId("configuracoes")}
-              className="inline-flex items-center gap-2 rounded-full border bg-background px-3 py-1 text-xs font-medium hover:bg-accent"
-              title="Abrir Configurações de conexão ANSG"
+              className="inline-flex items-center gap-3 rounded-lg border bg-background px-3.5 py-1.5 text-left transition-colors hover:bg-accent"
+              title="Gerenciar conexão da empresa em Configurações"
             >
-              <span
-                className={`size-2 rounded-full ${
-                  healthQuery.data?.configured ? "bg-emerald-500" : "bg-amber-500"
-                }`}
-              />
-              <span className="max-w-[200px] truncate">
-                {healthQuery.data?.configured
-                  ? healthQuery.data.companyName || `ANSG · Empresa ${healthQuery.data.companyId}`
-                  : "ANSG não conectado"}
-              </span>
-            </button>
-
-            <Badge
-              variant={healthQuery.data?.ansgWriteEnabled ? "default" : "outline"}
-              className={`gap-1 text-xs ${
-                healthQuery.data?.ansgWriteEnabled
-                  ? "bg-emerald-600 text-white hover:bg-emerald-700"
-                  : ""
-              }`}
-              title={
-                healthQuery.data?.ansgWriteEnabled
-                  ? "Gravação controlada autorizada exclusivamente para a base ANSG de testes confirmada"
-                  : "Modo somente leitura ativo — gravação no ANSG bloqueada"
-              }
-            >
-              {healthQuery.data?.ansgWriteEnabled ? (
+              {healthQuery.data?.connected ? (
                 <>
-                  <ShieldCheck className="size-3" /> Gravação controlada ANSG
+                  <div className="min-w-0 leading-tight">
+                    <p className="max-w-[260px] truncate text-xs font-semibold text-foreground">
+                      {healthQuery.data.companyRazaoSocial || healthQuery.data.companyName}
+                    </p>
+                    {healthQuery.data.companyCnpj && (
+                      <p className="font-mono text-[11px] text-muted-foreground">
+                        CNPJ {healthQuery.data.companyCnpj}
+                      </p>
+                    )}
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                    <span className="size-1.5 rounded-full bg-emerald-500" />
+                    Empresa conectada
+                  </span>
                 </>
               ) : (
-                <>
-                  <Lock className="size-3" /> Somente leitura ANSG
-                </>
+                <span className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                  <span className="size-2 rounded-full bg-muted-foreground/50" />
+                  Empresa desconectada
+                </span>
               )}
-            </Badge>
+            </button>
 
             <Button
               type="button"
