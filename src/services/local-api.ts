@@ -538,6 +538,42 @@ export type DigitalLibraryItem = {
   revisaoHumanaObrigatoria: boolean;
 };
 
+export type FiscalProposal = {
+  id: string;
+  companyId: string;
+  productId: string;
+  productDescription: string;
+  ean: string;
+  changes: Array<{ field: string; table: string; beforeValue: string; afterValue: string }>;
+  sharedGroupImpact: string[];
+  legalBasis: string;
+  source: string;
+  ruleVersion: string;
+  effectiveDate: string;
+  status: string;
+  proposalHash: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  approval: { approvalId: string; approvedBy: string; approvedAt: string; boundProposalHash: string } | null;
+  rejectionReason: string | null;
+  executionId: string | null;
+};
+
+export type BackupRecordView = {
+  executionId: string;
+  companyId: string;
+  approvalId: string;
+  actor: string;
+  legalBasis: string;
+  ruleVersion: string;
+  operationType: string;
+  createdAt: string;
+  recordCount: number;
+  sha256: string;
+  integrityValid: boolean;
+};
+
 export const localApi = {
   health: () => requestJson<HealthInfo>("/api/health"),
   getSession: () => requestJson<LocalSession>("/api/session"),
@@ -695,4 +731,28 @@ export const localApi = {
       vigenciaEstado: string;
       sha256: string;
     }>("/api/library/process", { method: "POST", body: JSON.stringify(payload) }),
+  getProposals: (status = "todos") =>
+    requestJson<{ total: number; counts: Record<string, number>; items: FiscalProposal[]; erpWriteEnabled: boolean }>(
+      `/api/proposals?status=${encodeURIComponent(status)}`,
+    ),
+  createProposal: (payload: Record<string, unknown>) =>
+    requestJson<FiscalProposal>("/api/proposals", { method: "POST", body: JSON.stringify(payload) }),
+  approveProposal: (id: string) =>
+    requestJson<FiscalProposal>(`/api/proposals/${encodeURIComponent(id)}/approve`, { method: "POST" }),
+  rejectProposal: (id: string, reason: string) =>
+    requestJson<FiscalProposal>(`/api/proposals/${encodeURIComponent(id)}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  simulateProposal: (id: string) =>
+    requestJson<{ ok: boolean; dryRun: boolean; message: string; erpWriteEnabled: boolean }>(
+      `/api/proposals/${encodeURIComponent(id)}/simulate`,
+      { method: "POST" },
+    ),
+  applyProposal: (id: string) =>
+    requestJson<{ ok: boolean; executionId?: string; message?: string }>(
+      `/api/proposals/${encodeURIComponent(id)}/apply`,
+      { method: "POST" },
+    ),
+  getBackups: () => requestJson<{ backups: BackupRecordView[]; erpWriteEnabled: boolean }>("/api/backups"),
 };

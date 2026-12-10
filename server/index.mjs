@@ -24,8 +24,11 @@ import {
 import { getCentralTablesSummary, syncIbgeMunicipios } from "./central-catalog.mjs";
 import { CONFAZ_CEST_SEGMENTS, importLocalCestCatalog, loadLocalCestCatalog, matchCestForNcm } from "./cest.mjs";
 import { hasProtectedPassword, loadProtectedPassword, saveProtectedPassword } from "./dpapi.mjs";
+import { listBackups } from "./backup.mjs";
+import { applyApprovedProposal, isErpWriteEnabled, revertExecution } from "./erp-writer.mjs";
 import { cancelImpactJob, getImpactJob, startImpactAnalysisJob } from "./impact-engine.mjs";
 import { analyzeProductWithMit } from "./mit.mjs";
+import { approveProposal, createProposal, listProposals, rejectProposal } from "./proposals.mjs";
 import {
   auditProductsWithLocalNcm,
   diffNcmVersions,
@@ -175,7 +178,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           slogan: "A tecnologia em suas mãos.",
           version,
           commit,
-          ansgWriteEnabled: false,
+          ansgWriteEnabled: isErpWriteEnabled(),
+          erpWriteEnabled: isErpWriteEnabled(),
           configured: Boolean(config.host && config.database && config.user && hasPassword && config.companyId),
           companyName: config.companyName,
           companyId: config.companyId,
@@ -839,6 +843,140 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         return sendJson(res, 200, cancelled);
       }
 
+      // === MISSÃO 05: FILA DE APROVAÇÃO, BACKUPS E REVERSÃO ===
+      if (pathname === "/api/proposals" && method === "GET") {
+        const cfg = await loadConfig(dataDir);
+        const companyId = url.searchParams.get("companyId") || cfg.companyId || "local";
+        const status = url.searchParams.get("status") || "todos";
+        return sendJson(res, 200, {
+          ...(await listProposals(companyId, { status }, dataDir)),
+          erpWriteEnabled: isErpWriteEnabled(),
+        });
+      }
+
+      if (pathname === "/api/proposals" && method === "POST") {
+        const body = await readJsonBody(req);
+        const cfg = await loadConfig(dataDir);
+        const sess = await loadSession(dataDir);
+        const companyId = String(body.companyId || cfg.companyId || "local");
+        const created = await createProposal({ ...body, companyId, actor: sess.operatorName }, dataDir);
+        await appendAuditLog({
+          category: "propostas",
+          action: "criar_proposta",
+          actor: sess.operatorName,
+          message: `Proposta ${created.id.slice(0, 8)} criada para produto ${created.productId} (${created.status}).`,
+        }, dataDir);
+        return sendJson(res, 201, created);
+      }
+
+      const propApproveMatch = pathname.match(/^\/api\/proposals\/([a-f0-9-]+)\/approve$/);
+      if (propApproveMatch && method === "POST") {
+        const cfg = await loadConfig(dataDir);
+        const sess = await loadSession(dataDir);
+        const companyId = cfg.companyId || "local";
+        const approved = await approveProposal(companyId, propApproveMatch[1], { actor: sess.operatorName, role: sess.role }, dataDir);
+        await appendAuditLog({
+          category: "propostas",
+          action: "aprovar_proposta",
+          actor: sess.operatorName,
+          message: `Proposta ${approved.id.slice(0, 8)} aprovada por ${sess.operatorName}.`,
+        }, dataDir);
+        return sendJson(res, 200, approved);
+      }
+
+      const propRejectMatch = pathname.match(/^\/api\/proposals\/([a-f0-9-]+)\/reject$/);
+      if (propRejectMatch && method === "POST") {
+        const body = await readJsonBody(req);
+        const cfg = await loadConfig(dataDir);
+        const sess = await loadSession(dataDir);
+        const companyId = cfg.companyId || "local";
+        const rejected = await rejectProposal(companyId, propRejectMatch[1], { actor: sess.operatorName, reason: body.reason }, dataDir);
+        return sendJson(res, 200, rejected);
+      }
+
+      const propExecMatch = pathname.match(/^\/api\/proposals\/([a-f0-9-]+)\/(simulate|apply)$/);
+      if (propExecMatch && method === "POST") {
+        const [, propId, action] = propExecMatch;
+        const dryRun = action === "simulate";
+        const cfg = await loadConfig(dataDir);
+        const sess = await loadSession(dataDir);
+        const companyId = cfg.companyId || "local";
+
+        const executor = {
+          async readCurrentProduct(empId, prodId) {
+            try {
+              const params = await resolveSavedAnsgParams(dataDir);
+              const detail = await getAnsgProductDetail(params, empId, prodId, null);
+              if (detail) {
+                return {
+                  ncm: detail.ncm,
+                  cest: detail.cest,
+                  cstIbsCbs: detail.cstIbsCbs,
+                  cClassTrib: detail.cClassTrib,
+                };
+              }
+            } catch {
+              // fallback when ANSG is not connected (for simulation of local proposals)
+            }
+            const list = await listProposals(empId, {}, dataDir);
+            const prop = list.items.find((p) => p.id === propId);
+            if (!prop) return null;
+            const snap = {};
+            for (const c of prop.changes) snap[c.field] = c.beforeValue;
+            return snap;
+          },
+          async applyInTransaction() {
+            throw new Error("Rotina de escrita direta no ANSG requer ERP_WRITE_ENABLED=true e driver de escrita homologado.");
+          },
+        };
+
+        const result = await applyApprovedProposal({
+          companyId,
+          proposalId: propId,
+          actor: sess.operatorName,
+          role: sess.role,
+          executor,
+          dryRun,
+          dataDir,
+        });
+        return sendJson(res, 200, result);
+      }
+
+      if (pathname === "/api/backups" && method === "GET") {
+        const cfg = await loadConfig(dataDir);
+        const backups = await listBackups(cfg.companyId || undefined, dataDir);
+        return sendJson(res, 200, { backups, erpWriteEnabled: isErpWriteEnabled() });
+      }
+
+      const revMatch = pathname.match(/^\/api\/revert\/([a-f0-9-]+)\/(simulate|apply)$/);
+      if (revMatch && method === "POST") {
+        const [, execId, action] = revMatch;
+        const dryRun = action === "simulate";
+        const cfg = await loadConfig(dataDir);
+        const sess = await loadSession(dataDir);
+        const companyId = cfg.companyId || "local";
+        const executor = {
+          async readCurrentProduct(empId, prodId) {
+            const params = await resolveSavedAnsgParams(dataDir);
+            const detail = await getAnsgProductDetail(params, empId, prodId, null);
+            return detail ? { ncm: detail.ncm, cest: detail.cest, cstIbsCbs: detail.cstIbsCbs, cClassTrib: detail.cClassTrib } : null;
+          },
+          async applyInTransaction() {
+            throw new Error("Reversão direta no ANSG requer ERP_WRITE_ENABLED=true.");
+          },
+        };
+        const result = await revertExecution({
+          executionId: execId,
+          companyId,
+          actor: sess.operatorName,
+          role: sess.role,
+          executor,
+          dryRun,
+          dataDir,
+        });
+        return sendJson(res, 200, result);
+      }
+
       if (pathname === "/api/reports/export" && method === "GET") {
         const type = url.searchParams.get("type") || "historico_fontes";
         const format = url.searchParams.get("format") || "csv";
@@ -883,6 +1021,36 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
             { key: "status", label: "Situação" },
           ];
           rows = (audit?.rows || []).filter((r) => (type === "divergencias" ? r.status === "divergencia_identificada" : true)).slice(0, 1000);
+        } else if (type === "propostas" || type === "aprovadas" || type === "atualizados") {
+          const propList = await listProposals(cfg.companyId || "local", {}, dataDir);
+          title =
+            type === "propostas"
+              ? "Alterações Fiscais Propostas"
+              : type === "aprovadas"
+                ? "Alterações Fiscais Aprovadas"
+                : "Produtos Atualizados";
+          columns = [
+            { key: "productId", label: "Código" },
+            { key: "productDescription", label: "Descrição" },
+            { key: "effectiveDate", label: "Vigência" },
+            { key: "legalBasis", label: "Fundamento Legal" },
+            { key: "status", label: "Situação" },
+          ];
+          rows = propList.items.filter((p) =>
+            type === "aprovadas" ? p.status === "aprovada" : type === "atualizados" ? p.status === "aplicada" : true,
+          );
+        } else if (type === "historico_reversao") {
+          const bks = await listBackups(cfg.companyId || undefined, dataDir);
+          title = "Histórico de Backups e Reversões";
+          columns = [
+            { key: "executionId", label: "Execução" },
+            { key: "operationType", label: "Operação" },
+            { key: "actor", label: "Responsável" },
+            { key: "createdAt", label: "Data/Hora" },
+            { key: "recordCount", label: "Registros" },
+            { key: "sha256", label: "Hash SHA-256" },
+          ];
+          rows = bks;
         } else if (type === "falhas_sincronizacao") {
           title = "Falhas de Sincronização e Logs Técnicos";
           columns = [

@@ -203,8 +203,8 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     shortLabel: "Atual. Indiv.",
     group: "Auditoria e Escrita",
     icon: RefreshCw,
-    status: "bloqueado",
-    description: "Bloqueado nesta etapa: gravações no ANSG permanecem desativadas até aprovação e backup testado.",
+    status: "parcial",
+    description: "Comparador 3 colunas, propostas, aprovação e simulação operacionais; escrita ANSG bloqueada por padrão (ERP_WRITE_ENABLED=false).",
   },
   {
     id: "atualizacao-massa",
@@ -213,8 +213,8 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     shortLabel: "Atual. Massa",
     group: "Auditoria e Escrita",
     icon: ShieldAlert,
-    status: "bloqueado",
-    description: "Bloqueado nesta etapa: alterações em lote no ERP exigem revisão formal e política de reversão.",
+    status: "parcial",
+    description: "Fila de aprovação fiscal (13 estados), vigência futura e governança em lote; gravação ANSG bloqueada por padrão.",
   },
   {
     id: "historico-reversao",

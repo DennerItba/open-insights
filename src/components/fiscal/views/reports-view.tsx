@@ -10,6 +10,10 @@ const REPORT_CATALOG = [
   { id: "divergencias", title: "Divergências Fiscais Identificadas", desc: "Produtos auditados com divergência de NCM, EAN, CEST ou IBS/CBS." },
   { id: "produtos_afetados", title: "Produtos Potencialmente Afetados", desc: "Relação de produtos auditados da empresa selecionada que exigem revisão." },
   { id: "pendencias", title: "Pendências de Classificação Fiscal", desc: "Itens aguardando revisão especializada ou complemento cadastral." },
+  { id: "propostas", title: "Alterações Fiscais Propostas", desc: "Todas as propostas criadas na fila de governança com valores antes/depois." },
+  { id: "aprovadas", title: "Alterações Fiscais Aprovadas", desc: "Propostas formalmente aprovadas com hash SHA-256 vinculado." },
+  { id: "atualizados", title: "Produtos Atualizados", desc: "Produtos efetivamente atualizados após liberação controlada." },
+  { id: "historico_reversao", title: "Histórico de Backups e Reversões", desc: "Execuções com backup obrigatório SHA-256 e reversões auditáveis." },
   { id: "falhas_sincronizacao", title: "Falhas de Sincronização e Logs Técnicos", desc: "Ocorrências da Central de Atualizações e trilha técnica de auditoria." },
 ];
 

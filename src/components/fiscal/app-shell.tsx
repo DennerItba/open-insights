@@ -8,7 +8,9 @@ import { CentralGovView } from "@/components/fiscal/views/central-gov-view";
 import { ConsultaMitView } from "@/components/fiscal/views/consulta-mit-view";
 import { DashboardView } from "@/components/fiscal/views/dashboard-view";
 import { HistoryView } from "@/components/fiscal/views/history-view";
+import { IndividualUpdateView } from "@/components/fiscal/views/individual-update-view";
 import { LegislacaoView } from "@/components/fiscal/views/legislacao-view";
+import { MassUpdateView } from "@/components/fiscal/views/mass-update-view";
 import { NcmTablesView } from "@/components/fiscal/views/ncm-tables-view";
 import { PlaceholderView } from "@/components/fiscal/views/placeholder-view";
 import { ProductsView } from "@/components/fiscal/views/products-view";
@@ -84,6 +86,10 @@ export function FiscalManagerApp() {
         return <SimulatorView />;
       case "auditoria-fiscal":
         return <AuditView onOpenSettings={() => setActiveId("configuracoes")} />;
+      case "atualizacao-individual":
+        return <IndividualUpdateView onNavigate={setActiveId} />;
+      case "atualizacao-massa":
+        return <MassUpdateView />;
       case "historico-reversao":
         return <HistoryView />;
       case "configuracoes":

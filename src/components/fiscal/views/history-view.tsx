@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { History, RefreshCw } from "lucide-react";
+import { History, RefreshCw, ShieldCheck } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -9,16 +9,63 @@ import { localApi } from "@/services/local-api";
 
 export function HistoryView() {
   const logsQuery = useQuery({ queryKey: ["local", "logs", 100], queryFn: () => localApi.getLogs(100) });
+  const backupsQuery = useQuery({ queryKey: ["local", "backups"], queryFn: localApi.getBackups });
 
   return (
     <div className="space-y-6">
       <Alert>
         <History className="size-4" />
-        <AlertTitle>Trilha Técnica Operacional · Reversão de Escrita na Etapa 3</AlertTitle>
+        <AlertTitle>Backups Obrigatórios SHA-256, Reversão Controlada e Trilha Técnica</AlertTitle>
         <AlertDescription>
-          Todos os eventos locais (testes de conexão, sincronização NCM e auditorias) são registrados abaixo. O módulo de reversão de alterações no ERP será ativado somente após a liberação controlada de escrita no ANSG.
+          Cada execução de gravação gera backup íntegro SHA-256 antes de tocar o banco. A reversão verifica conflitos com alterações posteriores feitas no ERP antes de restaurar.
         </AlertDescription>
       </Alert>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ShieldCheck className="size-4 text-primary" />
+            Backups Obrigatórios e Execuções Auditáveis ({backupsQuery.data?.backups.length ?? 0})
+          </CardTitle>
+          <CardDescription>Armazenados em <code>%LOCALAPPDATA%\WDTECH\Fiscal\backups\</code> com integridade SHA-256 verificada.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {backupsQuery.data?.backups.length ? (
+            <div className="overflow-x-auto rounded-md border">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b bg-muted/50 uppercase text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2">Execução</th>
+                    <th className="px-3 py-2">Operação</th>
+                    <th className="px-3 py-2">Responsável</th>
+                    <th className="px-3 py-2">Registros</th>
+                    <th className="px-3 py-2">Integridade</th>
+                    <th className="px-3 py-2">Data/Hora</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {backupsQuery.data.backups.map((b) => (
+                    <tr key={b.executionId}>
+                      <td className="px-3 py-2 font-mono">{b.executionId.slice(0, 12)}…</td>
+                      <td className="px-3 py-2">{b.operationType}</td>
+                      <td className="px-3 py-2">{b.actor}</td>
+                      <td className="px-3 py-2 font-mono">{b.recordCount}</td>
+                      <td className="px-3 py-2">
+                        <Badge variant={b.integrityValid ? "default" : "destructive"}>
+                          {b.integrityValid ? "SHA-256 OK" : "Corrompido"}
+                        </Badge>
+                      </td>
+                      <td className="px-3 py-2 font-mono text-muted-foreground">{new Date(b.createdAt).toLocaleString("pt-BR")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">Nenhuma execução de gravação registrada nesta empresa (ERP_WRITE_ENABLED=false).</p>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
