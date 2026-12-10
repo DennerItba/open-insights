@@ -2,7 +2,7 @@
 ; Pré-requisito: executar `npm run build` antes de compilar o instalador com ISCC.exe
 
 #define MyAppName "WDTECH Fiscal Manager"
-#define MyAppVersion "1.0.0-rc.1"
+#define MyAppVersion "1.0.0"
 #define MyAppPublisher "WDTECH"
 #define MyAppSubtitle "Inteligencia Tributaria Nacional"
 #define MyAppLauncher "WDTECH-Fiscal-Manager.vbs"
@@ -16,7 +16,7 @@ DefaultDirName={localappdata}\Programs\WDTECH Fiscal Manager
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 OutputDir=..\release
-OutputBaseFilename=WDTECH-Fiscal-Manager-Setup
+OutputBaseFilename=WDTECH-Fiscal-Manager-Setup-1.0.0
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

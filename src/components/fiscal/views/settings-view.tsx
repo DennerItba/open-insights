@@ -72,9 +72,18 @@ export function SettingsView({
   const [togglingWrite, setTogglingWrite] = useState(false);
   const [checkingIdentity, setCheckingIdentity] = useState(false);
   const [backupVerificationInfo, setBackupVerificationInfo] = useState<string | null>(null);
+  const [syncingProfile, setSyncingProfile] = useState(false);
+  const [cnaeQuery, setCnaeQuery] = useState("");
+  const [cnaeSearchTerm, setCnaeSearchTerm] = useState("");
 
   const diagQuery = useQuery({ queryKey: ["local", "diagnostics"], queryFn: () => localApi.getDiagnostics(false) });
   const writePolicyQuery = useQuery({ queryKey: ["local", "write-policy"], queryFn: localApi.getWritePolicy });
+  const companyProfileQuery = useQuery({ queryKey: ["local", "company-profile"], queryFn: localApi.getCompanyProfile });
+  const cnaeSearchQuery = useQuery({
+    queryKey: ["local", "cnae-search", cnaeSearchTerm],
+    queryFn: () => localApi.searchCnae(cnaeSearchTerm, 15),
+    enabled: cnaeSearchTerm.trim().length >= 2,
+  });
 
   useEffect(() => {
     const cfg = configQuery.data;
@@ -429,6 +438,146 @@ export function SettingsView({
           </Card>
         </div>
       </div>
+
+      {/* Perfil Fiscal da Empresa — CNPJ, CNAE (IBGE 2.3) e Regime Tributário */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Building2 className="size-4 text-primary" />
+                Perfil Fiscal da Empresa (CNPJ, CNAE e Regime Tributário)
+              </CardTitle>
+              <CardDescription>
+                Consulta oficial de CNPJ (Receita Federal) e CNAE 2.3 (IBGE), integrada diretamente ao Motor de Inteligência Tributária (MIT).
+              </CardDescription>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={syncingProfile}
+              onClick={async () => {
+                setSyncingProfile(true);
+                try {
+                  const res = await localApi.syncCompanyProfile();
+                  toast.success(`Perfil fiscal sincronizado: ${res.profile.cnpjFormatado} (${res.profile.uf}/${res.profile.municipio}).`);
+                  await queryClient.invalidateQueries({ queryKey: ["local", "company-profile"] });
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Erro ao sincronizar CNPJ/CNAE.");
+                } finally {
+                  setSyncingProfile(false);
+                }
+              }}
+            >
+              <RefreshCw className={`size-3.5 ${syncingProfile ? "animate-spin" : ""}`} />
+              {syncingProfile ? "Consultando RFB/IBGE..." : "Sincronizar CNPJ/CNAE Oficial"}
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {companyProfileQuery.data?.profile ? (
+            <>
+              <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-md border p-2.5">
+                  <p className="text-muted-foreground">CNPJ / Situação</p>
+                  <p className="font-mono font-semibold">{companyProfileQuery.data.profile.cnpjFormatado}</p>
+                  <p className="text-[10px] text-muted-foreground">{companyProfileQuery.data.profile.situacaoCadastral}</p>
+                </div>
+                <div className="rounded-md border p-2.5">
+                  <p className="text-muted-foreground">Razão Social / Fantasia</p>
+                  <p className="font-semibold truncate" title={companyProfileQuery.data.profile.razaoSocial}>
+                    {companyProfileQuery.data.profile.razaoSocial}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground truncate">{companyProfileQuery.data.profile.nomeFantasia}</p>
+                </div>
+                <div className="rounded-md border p-2.5">
+                  <p className="text-muted-foreground">UF / Município (IBGE)</p>
+                  <p className="font-semibold">
+                    {companyProfileQuery.data.profile.uf || "—"} / {companyProfileQuery.data.profile.municipio || "—"}
+                  </p>
+                  <p className="font-mono text-[10px] text-muted-foreground">
+                    IBGE: {companyProfileQuery.data.profile.codigoMunicipioIbge || "—"}
+                  </p>
+                </div>
+                <div className="rounded-md border p-2.5">
+                  <p className="text-muted-foreground">Regime Tributário</p>
+                  <p className="font-semibold">{companyProfileQuery.data.profile.regimeTributario.descricao}</p>
+                  <p className="text-[10px] text-muted-foreground">{companyProfileQuery.data.profile.regimeTributario.origem}</p>
+                </div>
+              </div>
+
+              {companyProfileQuery.data.profile.cnaePrincipal && (
+                <div className="rounded-md border p-3 text-xs space-y-2">
+                  <div>
+                    <Badge variant="default" className="mr-2 font-mono text-[10px]">
+                      CNAE Principal {companyProfileQuery.data.profile.cnaePrincipal.codigoFormatado}
+                    </Badge>
+                    <span className="font-medium">
+                      {companyProfileQuery.data.profile.cnaePrincipal.descricaoOficialIbge ||
+                        companyProfileQuery.data.profile.cnaePrincipal.descricao}
+                    </span>
+                  </div>
+                  {companyProfileQuery.data.profile.cnaesSecundarios.length > 0 && (
+                    <div className="space-y-1 border-t pt-2">
+                      <p className="text-[11px] font-semibold text-muted-foreground">
+                        CNAEs Secundários ({companyProfileQuery.data.profile.cnaesSecundarios.length}):
+                      </p>
+                      <div className="max-h-32 overflow-y-auto space-y-1 pr-1">
+                        {companyProfileQuery.data.profile.cnaesSecundarios.map((c) => (
+                          <p key={c.codigo} className="text-[11px]">
+                            <span className="font-mono font-semibold">{c.codigoFormatado}</span> —{" "}
+                            {c.descricaoOficialIbge || c.descricao}
+                          </p>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Clique em "Sincronizar CNPJ/CNAE Oficial" para consultar os dados oficiais da empresa selecionada.
+            </p>
+          )}
+
+          {/* Pesquisa Oficial por CNAE (IBGE 2.3) */}
+          <div className="border-t pt-3 space-y-2">
+            <p className="text-xs font-semibold">Pesquisa Oficial por CNAE (IBGE CNAE 2.3)</p>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={cnaeQuery}
+                onChange={(e) => setCnaeQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") setCnaeSearchTerm(cnaeQuery.trim());
+                }}
+                placeholder="Digite código CNAE (ex: 4686902) ou atividade (ex: embalagens, supermercado)..."
+                className={inputClass}
+              />
+              <Button type="button" size="sm" onClick={() => setCnaeSearchTerm(cnaeQuery.trim())}>
+                Pesquisar CNAE
+              </Button>
+            </div>
+            {cnaeSearchQuery.data && (
+              <div className="rounded-md border p-2.5 text-xs space-y-1.5">
+                <p className="text-[11px] text-muted-foreground">
+                  {cnaeSearchQuery.data.totalMatches} atividade(s) encontrada(s) no catálogo oficial IBGE (
+                  {cnaeSearchQuery.data.totalCatalog.toLocaleString("pt-BR")} subclasses).
+                </p>
+                <div className="max-h-40 overflow-y-auto space-y-1">
+                  {cnaeSearchQuery.data.items.map((item) => (
+                    <div key={item.codigo} className="border-b pb-1 last:border-b-0">
+                      <span className="font-mono font-semibold">{item.codigoFormatado}</span> — {item.descricao}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Liberação Controlada de Gravação Fiscal (ANSG) */}
       <Card className="border-primary/30">

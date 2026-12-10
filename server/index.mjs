@@ -24,6 +24,7 @@ import {
 } from "./audit-jobs.mjs";
 import { getCentralTablesSummary, syncIbgeMunicipios } from "./central-catalog.mjs";
 import { CONFAZ_CEST_SEGMENTS, importLocalCestCatalog, loadLocalCestCatalog, matchCestForNcm } from "./cest.mjs";
+import { loadSavedCompanyProfile, searchCnaeCatalog, syncCompanyFiscalProfile } from "./company-profile.mjs";
 import { hasProtectedPassword, loadProtectedPassword, saveProtectedPassword } from "./dpapi.mjs";
 import { listBackups } from "./backup.mjs";
 import { runSystemDiagnostics } from "./diagnostics.mjs";
@@ -465,6 +466,14 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           }
         }
 
+        let companyProfile = null;
+        try {
+          const cfg = await loadConfig(dataDir);
+          if (cfg.companyId) companyProfile = await loadSavedCompanyProfile(cfg.companyId, dataDir);
+        } catch {
+          // optional
+        }
+
         const analysis = analyzeProductWithMit({
           product,
           ncmCatalog,
@@ -472,6 +481,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           ncmSnapshot,
           cestLocalCatalog,
           ansgCestRows,
+          companyProfile,
           referenceDate,
         });
 
@@ -963,6 +973,39 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const wp = await loadWritePolicy(dataDir);
         const backups = await listBackups(cfg.companyId || undefined, dataDir);
         return sendJson(res, 200, { backups, erpWriteEnabled: isErpWriteEnabled() || wp.enabled });
+      }
+
+      if (pathname === "/api/company/profile" && method === "GET") {
+        const cfg = await loadConfig(dataDir);
+        const companyId = cfg.companyId || "1";
+        let profile = await loadSavedCompanyProfile(companyId, dataDir);
+        if (!profile && cfg.companyId) {
+          try {
+            const params = await resolveSavedAnsgParams(dataDir);
+            profile = await syncCompanyFiscalProfile(params, { dataDir });
+          } catch {
+            // ANSG não conectado ainda
+          }
+        }
+        return sendJson(res, 200, { available: Boolean(profile), profile });
+      }
+
+      if (pathname === "/api/company/profile/sync" && method === "POST") {
+        const params = await resolveSavedAnsgParams(dataDir);
+        const profile = await syncCompanyFiscalProfile(params, { dataDir });
+        await appendAuditLog({
+          category: "empresa",
+          action: "sincronizar_perfil_fiscal",
+          message: `Perfil fiscal sincronizado para CNPJ ${profile.cnpjFormatado} (${profile.uf}/${profile.municipio}) · CNAE ${profile.cnaePrincipal?.codigoFormatado || "—"}.`,
+        }, dataDir);
+        return sendJson(res, 200, { ok: true, profile });
+      }
+
+      if (pathname === "/api/cnae/search" && method === "GET") {
+        const q = url.searchParams.get("q") || "";
+        const limit = Number(url.searchParams.get("limit") || 30);
+        const result = await searchCnaeCatalog(q, { dataDir, limit });
+        return sendJson(res, 200, result);
       }
 
       if (pathname === "/api/write-policy" && method === "GET") {

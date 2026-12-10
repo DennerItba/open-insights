@@ -322,6 +322,16 @@ export type MitAnalysisResult = {
     situacaoValidacao: string;
   }>;
   matchedProducts?: Array<{ id: string; descricao: string; ean: string; ncm: string; cest: string }>;
+  contextoEmpresa?: {
+    cnpj: string;
+    razaoSocial: string;
+    uf: string;
+    municipio: string;
+    regimeTributario: string;
+    cnaePrincipal: { codigo: string; descricao: string } | null;
+    cnaesSecundariosCount: number;
+    aviso: string;
+  } | null;
   autorizaEscritaAnsg: false;
   avisoConformidade: string;
 };
@@ -815,6 +825,53 @@ export const localApi = {
     requestJson<{ ok: boolean; policy: WritePolicyStatus["policy"] }>("/api/write-policy/disable", {
       method: "POST",
     }),
+  getCompanyProfile: () =>
+    requestJson<{ available: boolean; profile: CompanyFiscalProfile | null }>("/api/company/profile"),
+  syncCompanyProfile: () =>
+    requestJson<{ ok: boolean; profile: CompanyFiscalProfile }>("/api/company/profile/sync", { method: "POST" }),
+  searchCnae: (q: string, limit = 20) =>
+    requestJson<CnaeSearchResponse>(`/api/cnae/search?q=${encodeURIComponent(q)}&limit=${limit}`),
+};
+
+export type CompanyCnaeItem = {
+  codigo: string;
+  codigoFormatado: string;
+  descricao: string;
+  descricaoOficialIbge?: string;
+  secao?: string | null;
+  divisao?: string | null;
+  grupo?: string | null;
+  classe?: string | null;
+};
+
+export type CompanyFiscalProfile = {
+  companyId: string;
+  updatedAt: string;
+  cnpj: string;
+  cnpjFormatado: string;
+  razaoSocial: string;
+  nomeFantasia: string;
+  situacaoCadastral: string;
+  uf: string;
+  municipio: string;
+  codigoMunicipioIbge: string;
+  crtAnsg: string;
+  opcaoPeloSimples: boolean | null;
+  opcaoPeloMei: boolean | null;
+  regimeTributario: { codigo: string; descricao: string; origem: string };
+  cnaePrincipal: CompanyCnaeItem | null;
+  cnaesSecundarios: CompanyCnaeItem[];
+  fonteCnpj: string | null;
+  fonteIbgeCnae: string | null;
+  avisoSincronizacao: string | null;
+};
+
+export type CnaeSearchResponse = {
+  source: string;
+  fetchedAt: string;
+  totalCatalog: number;
+  totalMatches: number;
+  items: CompanyCnaeItem[];
 };
 
 export type WritePolicyStatus = {

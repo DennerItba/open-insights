@@ -233,6 +233,31 @@ export function ConsultaMitView({ onOpenSettings }: { onOpenSettings: () => void
                 </div>
               )}
 
+              {result.contextoEmpresa && (
+                <div className="rounded-md border border-primary/25 bg-primary/5 p-3 text-xs space-y-1">
+                  <p className="font-semibold text-primary">
+                    Contexto Fiscal da Empresa (MIT integrado a CNPJ/CNAE)
+                  </p>
+                  <p>
+                    <strong>CNPJ:</strong> {result.contextoEmpresa.cnpj} · <strong>UF/Município:</strong>{" "}
+                    {result.contextoEmpresa.uf}/{result.contextoEmpresa.municipio} · <strong>Regime:</strong>{" "}
+                    {result.contextoEmpresa.regimeTributario}
+                  </p>
+                  {result.contextoEmpresa.cnaePrincipal && (
+                    <p>
+                      <strong>CNAE Principal:</strong>{" "}
+                      <span className="font-mono">{result.contextoEmpresa.cnaePrincipal.codigo}</span> —{" "}
+                      {result.contextoEmpresa.cnaePrincipal.descricao}{" "}
+                      {result.contextoEmpresa.cnaesSecundariosCount > 0 && (
+                        <span className="text-muted-foreground">
+                          (+{result.contextoEmpresa.cnaesSecundariosCount} secundário(s))
+                        </span>
+                      )}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <Alert>
                 <ShieldAlert className="size-4" />
                 <AlertTitle>Aviso de Governança Tributária</AlertTitle>

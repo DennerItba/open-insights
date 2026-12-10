@@ -75,6 +75,7 @@ export function analyzeProductWithMit({
   ncmSnapshot = null,
   cestLocalCatalog = null,
   ansgCestRows = [],
+  companyProfile = null,
   referenceDate = new Date().toISOString().slice(0, 10),
   approvedRule = null,
 }) {
@@ -389,6 +390,23 @@ export function analyzeProductWithMit({
     ibsCbs: createIbsCbsEnvelope({ cstIbsCbs: cstIbsCbsRaw, cClassTrib: cClassTribRaw }),
     comparativo,
     evidencias,
+    contextoEmpresa: companyProfile
+      ? {
+          cnpj: companyProfile.cnpjFormatado || companyProfile.cnpj || "",
+          razaoSocial: companyProfile.razaoSocial || companyProfile.nomeFantasia || "",
+          uf: companyProfile.uf || "",
+          municipio: companyProfile.municipio || "",
+          regimeTributario: companyProfile.regimeTributario?.descricao || "",
+          cnaePrincipal: companyProfile.cnaePrincipal
+            ? {
+                codigo: companyProfile.cnaePrincipal.codigoFormatado || companyProfile.cnaePrincipal.codigo,
+                descricao: companyProfile.cnaePrincipal.descricaoOficialIbge || companyProfile.cnaePrincipal.descricao,
+              }
+            : null,
+          cnaesSecundariosCount: Array.isArray(companyProfile.cnaesSecundarios) ? companyProfile.cnaesSecundarios.length : 0,
+          aviso: "Contexto de CNPJ, CNAE, UF e regime tributário integrado ao MIT. O enquadramento final depende ainda da operação, destinatário e legislação estadual/federal vigente.",
+        }
+      : null,
     autorizaEscritaAnsg: false,
     avisoConformidade:
       "A presença de códigos nas tabelas oficiais não comprova conformidade fiscal definitiva. A classificação tributária requer avaliação técnica de descrição, operação, UF e regime.",
