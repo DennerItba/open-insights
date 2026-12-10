@@ -14,7 +14,7 @@ const POSTGRES_BIGINT_MAX = 9223372036854775807n;
 
 function isPersistableAnsgProductId(value: string | undefined): boolean {
   const raw = String(value ?? "").trim();
-  if (!/^\\d+$/.test(raw)) return false;
+  if (!/^\d+$/.test(raw)) return false;
   try {
     const id = BigInt(raw);
     return id > 0n && id <= POSTGRES_BIGINT_MAX;
