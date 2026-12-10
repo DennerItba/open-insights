@@ -41,7 +41,7 @@ Source: "..\node_modules\postgres\*"; DestDir: "{app}\node_modules\postgres"; Fl
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\{#MyAppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\wdtech-icon.ico"
-Name: "{group}\Encerrar {#MyAppName}"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\scripts\stop-wdtech-fiscal.ps1"""; WorkingDir: "{app}"
+Name: "{group}\Encerrar {#MyAppName}"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\scripts\stop-wdtech-fiscal.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\wdtech-icon.ico"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\{#MyAppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\wdtech-icon.ico"; Tasks: desktopicon
 
 [Run]
