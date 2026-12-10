@@ -1,4 +1,5 @@
 import postgres from "postgres";
+import { normalizeNullableBigIntId, normalizePositiveBigIntId } from "./ids.mjs";
 
 const SAFE_SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 
@@ -88,7 +89,7 @@ export function createAnsgTransactionalExecutor(
       return null;
     }
 
-    const idGradeTrib = String(prodCom.id_grade_trib);
+    const idGradeTrib = normalizePositiveBigIntId(prodCom.id_grade_trib, "Identificador da grade tributária");
 
     const activeLines = await tx`
       SELECT
@@ -158,9 +159,9 @@ export function createAnsgTransactionalExecutor(
 
   return {
     async inspectGradeContext(companyId, productId) {
+      const empId = normalizePositiveBigIntId(companyId, "Identificador da empresa");
+      const prodId = normalizePositiveBigIntId(productId, "Identificador do produto");
       const sql = connectAnsg(connParams);
-      const empId = Number(companyId);
-      const prodId = Number(productId);
       try {
         return await sql.begin(async (tx) => {
           await tx`SET TRANSACTION READ ONLY`;
@@ -172,9 +173,9 @@ export function createAnsgTransactionalExecutor(
     },
 
     async readCurrentProduct(companyId, productId) {
+      const empId = normalizePositiveBigIntId(companyId, "Identificador da empresa");
+      const prodId = normalizePositiveBigIntId(productId, "Identificador do produto");
       const sql = connectAnsg(connParams);
-      const empId = Number(companyId);
-      const prodId = Number(productId);
       try {
         return await sql.begin(async (tx) => {
           await tx`SET TRANSACTION READ ONLY`;
@@ -217,13 +218,23 @@ export function createAnsgTransactionalExecutor(
       allowSharedGrade = false,
       revertGradeLines = null,
     }) {
+      const empId = normalizePositiveBigIntId(companyId, "Identificador da empresa");
+      const prodId = normalizePositiveBigIntId(productId, "Identificador do produto");
+      if (!Number.isSafeInteger(expectedRows) || expectedRows < 1) {
+        throw new Error("Quantidade esperada de linhas inválida para a atualização fiscal.");
+      }
+      if (Array.isArray(revertGradeLines)) {
+        for (const line of revertGradeLines) {
+          normalizePositiveBigIntId(line?.idGradeTribAliq, "Identificador da linha da grade tributária");
+          normalizeNullableBigIntId(line?.restoreCstId, "Identificador CST IBS/CBS para reversão");
+          normalizeNullableBigIntId(line?.restoreClassTribId, "Identificador cClassTrib para reversão");
+        }
+      }
       if (!skipFingerprintCheck && !authorizedFingerprint) {
         throw new Error("Identidade da base ANSG autorizada (authorizedFingerprint) não informada.");
       }
 
       const sql = connectAnsg(connParams);
-      const empId = Number(companyId);
-      const prodId = Number(productId);
 
       try {
         return await sql.begin(async (tx) => {
@@ -255,7 +266,7 @@ export function createAnsgTransactionalExecutor(
           if (Array.isArray(revertGradeLines) && revertGradeLines.length > 0) {
             const affectedLines = [];
             for (const line of revertGradeLines) {
-              const aliqId = Number(line.idGradeTribAliq);
+              const aliqId = normalizePositiveBigIntId(line.idGradeTribAliq, "Identificador da linha da grade tributária");
               const [locked] = await tx`
                 SELECT id_grade_trib_aliq::text AS id_grade_trib_aliq,
                        id_grade_trib::text AS id_grade_trib,
@@ -281,8 +292,8 @@ export function createAnsgTransactionalExecutor(
                 throw new Error(`Conflito de concorrência na linha ${aliqId}: id_classtrib foi alterado posteriormente no ERP.`);
               }
 
-              const targetCstId = line.restoreCstId !== null && line.restoreCstId !== "" ? Number(line.restoreCstId) : null;
-              const targetClassTribId = line.restoreClassTribId !== null && line.restoreClassTribId !== "" ? Number(line.restoreClassTribId) : null;
+              const targetCstId = normalizeNullableBigIntId(line.restoreCstId, "Identificador CST IBS/CBS para reversão");
+              const targetClassTribId = normalizeNullableBigIntId(line.restoreClassTribId, "Identificador cClassTrib para reversão");
 
               const res = await tx`
                 UPDATE ${tx(safeSchema)}.fs_grade_trib_aliq
@@ -401,6 +412,7 @@ export function createAnsgTransactionalExecutor(
             }
 
             // Bloquear TODAS as linhas ativas da grade para atualização concorrente (FOR UPDATE)
+            const gradeId = normalizePositiveBigIntId(grade.idGradeTrib, "Identificador da grade tributária");
             const lockedLines = await tx`
               SELECT
                 a.id_grade_trib_aliq::text AS id_grade_trib_aliq,
@@ -412,7 +424,7 @@ export function createAnsgTransactionalExecutor(
               FROM ${tx(safeSchema)}.fs_grade_trib_aliq a
               LEFT JOIN ${tx(safeSchema)}.tb_cst_ibs_cbs cb ON cb.id_cst_ibs_cbs = a.id_cst_ibs_cbs
               LEFT JOIN ${tx(safeSchema)}.tb_classtrib ct ON ct.id_classtrib = a.id_classtrib
-              WHERE a.id_grade_trib = ${Number(grade.idGradeTrib)}
+              WHERE a.id_grade_trib = ${gradeId}
                 AND COALESCE(UPPER(a.ativo), 'SIM') = 'SIM'
               ORDER BY a.id_grade_trib_aliq ASC
               FOR UPDATE OF a
@@ -421,6 +433,7 @@ export function createAnsgTransactionalExecutor(
             const affectedLines = [];
 
             for (const line of lockedLines) {
+              const lineAliqId = normalizePositiveBigIntId(line.id_grade_trib_aliq, "Identificador da linha da grade tributária");
               const finalCstId = targetCstRow ? targetCstRow.id_cst_ibs_cbs : line.id_cst_ibs_cbs;
               const finalCstCode = targetCstRow ? targetCstRow.cst : line.current_cst;
               const finalClassTribId = targetClassTribRow ? targetClassTribRow.id_classtrib : line.id_classtrib;
@@ -436,9 +449,9 @@ export function createAnsgTransactionalExecutor(
 
               const res = await tx`
                 UPDATE ${tx(safeSchema)}.fs_grade_trib_aliq
-                SET id_cst_ibs_cbs = ${finalCstId !== null ? Number(finalCstId) : null},
-                    id_classtrib = ${finalClassTribId !== null ? Number(finalClassTribId) : null}
-                WHERE id_grade_trib_aliq = ${Number(line.id_grade_trib_aliq)}
+                SET id_cst_ibs_cbs = ${normalizeNullableBigIntId(finalCstId, "Identificador CST IBS/CBS")},
+                    id_classtrib = ${normalizeNullableBigIntId(finalClassTribId, "Identificador cClassTrib")}
+                WHERE id_grade_trib_aliq = ${lineAliqId}
               `;
               if (res.count !== 1) {
                 throw new Error(`Divergência de linhas afetadas em fs_grade_trib_aliq (linha ${line.id_grade_trib_aliq}: ${res.count} != 1).`);
@@ -448,7 +461,7 @@ export function createAnsgTransactionalExecutor(
               const [verifyRow] = await tx`
                 SELECT id_cst_ibs_cbs::text AS id_cst_ibs_cbs, id_classtrib::text AS id_classtrib
                 FROM ${tx(safeSchema)}.fs_grade_trib_aliq
-                WHERE id_grade_trib_aliq = ${Number(line.id_grade_trib_aliq)}
+                WHERE id_grade_trib_aliq = ${lineAliqId}
               `;
               if (
                 String(verifyRow?.id_cst_ibs_cbs ?? "") !== String(finalCstId ?? "") ||
