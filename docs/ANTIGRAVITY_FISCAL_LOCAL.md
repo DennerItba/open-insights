@@ -1,5 +1,5 @@
 # WDTECH Fiscal: serviço de referência local
-Execução pelo terminal do Antigravity (Windows, Node.js 22.13+). Não requer Lovable, Supabase, servidor web, créditos ou dependências npm para este módulo.
+Execução pelo terminal do Antigravity (Windows, Node.js 22.13+). Totalmente independente, sem serviços externos de nuvem ou créditos.
 ```powershell
 node --experimental-strip-types --test src/services/fiscal-reference.test.js src/services/fiscal-local-core.test.js
 npm run fiscal:local -- sync-ncm

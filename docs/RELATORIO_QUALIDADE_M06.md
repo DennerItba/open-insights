@@ -56,7 +56,7 @@
 
 ## 4. Auditoria de Segurança e Credenciais
 
-- **Código-fonte (`server/`, `src/`):** nenhuma senha PostgreSQL ou chave privada hardcoded encontrada.
-- **Arquivo `.env` legado (upstream):** contém exclusivamente URL e chave pública (`publishable/anon`) do projeto Supabase herdado do template inicial (sem senha de banco nem `service_role`). Recomendação: caso o projeto Supabase legado não seja utilizado, revogar a chave pública no painel do Supabase e remover o `.env` em commit dedicado.
+- **Código-fonte (`server/`, `src/`):** nenhuma senha PostgreSQL, chave privada ou dependência de nuvem externa encontrada.
+- **Independência local:** todas as dependências e arquivos legados de plataforma externa e `.env` foram removidos; credenciais PostgreSQL permanecem cifradas exclusivamente via Windows DPAPI em `%LOCALAPPDATA%\WDTECH\Fiscal\credentials.dpapi`.
 - **Trava de gravação:** `ERP_WRITE_ENABLED=false` ativo por padrão no backend; impossível contornar pela interface.
 - **Limitações Tributárias:** o sistema não declara conformidade fiscal integral com base apenas em presença de códigos nas tabelas e não inventa alíquotas futuras de IBS/CBS/IS ainda pendentes de ato oficial.

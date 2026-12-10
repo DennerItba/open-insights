@@ -1,5 +1,18 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+
+export type FiscalQueryBuilder = PromiseLike<{ data: unknown; error: unknown }> & {
+  select: (columns: string) => FiscalQueryBuilder;
+  eq: (column: string, value: string) => FiscalQueryBuilder;
+  in: (column: string, values: string[]) => FiscalQueryBuilder;
+  order: (column: string, options?: { ascending?: boolean; nullsFirst?: boolean }) => FiscalQueryBuilder;
+  limit: (count: number) => FiscalQueryBuilder;
+  range: (from: number, to: number) => FiscalQueryBuilder;
+  abortSignal: (signal: AbortSignal) => FiscalQueryBuilder;
+};
+
+export type FiscalQueryClient = {
+  from: (table: string) => FiscalQueryBuilder;
+};
 
 const id = z.string().uuid();
 const company = z.object({ id, name: z.string() });
@@ -7,9 +20,8 @@ const companyRow = z.object({ id, company_id: company.shape.id });
 const pageSize = 200;
 export const fiscalFeedLimit = 8;
 
-// This read model follows the SQL migrations and validates responses at runtime,
-// independently of when the Supabase generated types were last refreshed.
-export async function listFiscalCompanies(database: SupabaseClient, signal: AbortSignal) {
+// Read model local validado em runtime por Zod.
+export async function listFiscalCompanies(database: FiscalQueryClient, signal: AbortSignal) {
   const companies: z.infer<typeof company>[] = [];
   for (let offset = 0; ; offset += pageSize) {
     const { data, error } = await database
@@ -33,7 +45,7 @@ function defineFeed<T extends z.ZodType<{ id: string; company_id: string }>>(def
   schema: T;
   pendingOnly?: boolean;
 }) {
-  return async (database: SupabaseClient, companyId: string, signal: AbortSignal) => {
+  return async (database: FiscalQueryClient, companyId: string, signal: AbortSignal) => {
     const scope = id.parse(companyId);
     let query = database.from(definition.table).select(definition.columns).eq("company_id", scope);
     if (definition.pendingOnly) query = query.in("status", ["aberta", "em_proposta"]);
