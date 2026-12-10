@@ -110,7 +110,7 @@ export function FiscalManagerApp() {
         <div className="flex items-center justify-between border-b border-sidebar-border px-3 py-4">
           <div className="flex min-w-0 items-center gap-2.5">
             <img
-              src="/wdtech-logo.png"
+              src="/branding/wdtech-logo-v2.png"
               alt="Logo WDTECH"
               className="size-10 shrink-0 rounded-full object-contain"
             />

@@ -20,7 +20,7 @@ OutputBaseFilename=WDTECH-Fiscal-Manager-Setup-1.0.0
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-SetupIconFile=..\public\favicon.ico
+SetupIconFile=..\public\branding\wdtech-v2.ico
 
 [Languages]
 Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
@@ -30,7 +30,7 @@ Name: "desktopicon"; Description: "Criar atalho na Área de Trabalho"; GroupDesc
 
 [Files]
 Source: "..\dist\*"; DestDir: "{app}\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\public\favicon.ico"; DestDir: "{app}"; DestName: "wdtech-icon.ico"; Flags: ignoreversion
+Source: "..\public\branding\wdtech-v2.ico"; DestDir: "{app}"; DestName: "wdtech-icon-v2.ico"; Flags: ignoreversion
 Source: "..\server\*"; DestDir: "{app}\server"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\src\services\fiscal-reference.ts"; DestDir: "{app}\src\services"; Flags: ignoreversion
 Source: "..\src\services\fiscal-local-core.js"; DestDir: "{app}\src\services"; Flags: ignoreversion
@@ -40,9 +40,9 @@ Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\node_modules\postgres\*"; DestDir: "{app}\node_modules\postgres"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\{#MyAppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\wdtech-icon.ico"
-Name: "{group}\Encerrar {#MyAppName}"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\scripts\stop-wdtech-fiscal.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\wdtech-icon.ico"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\{#MyAppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\wdtech-icon.ico"; Tasks: desktopicon
+Name: "{group}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\{#MyAppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\wdtech-icon-v2.ico"
+Name: "{group}\Encerrar {#MyAppName}"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\scripts\stop-wdtech-fiscal.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\wdtech-icon-v2.ico"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\{#MyAppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\wdtech-icon-v2.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "wscript.exe"; Parameters: """{app}\{#MyAppLauncher}"""; Description: "Abrir {#MyAppName}"; Flags: nowait postinstall skipifsilent

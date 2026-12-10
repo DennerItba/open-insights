@@ -1366,7 +1366,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       const ext = extname(targetPath).toLowerCase();
       res.writeHead(200, {
         "content-type": MIME_TYPES[ext] || "application/octet-stream",
-        "cache-control": ext === ".html" ? "no-store" : "public, max-age=31536000, immutable",
+        "cache-control": ext === ".html" || pathname.startsWith("/branding/") || pathname === "/favicon.ico" || pathname === "/wdtech-logo.png" ? "no-store" : "public, max-age=31536000, immutable",
         "x-content-type-options": "nosniff",
       });
       res.end(content);
