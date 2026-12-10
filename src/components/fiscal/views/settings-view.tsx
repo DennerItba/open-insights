@@ -25,6 +25,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import type { FiscalModule } from "@/components/fiscal/modules";
+import { MultiplatformSettingsCard } from "@/components/fiscal/views/multiplatform-settings-card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -798,6 +799,9 @@ export function SettingsView({
           </div>
         </CardContent>
       </Card>
+
+      {/* Acesso Multiplataforma, QR Code, Túnel HTTPS e Usuários */}
+      <MultiplatformSettingsCard />
 
       {/* Diagnóstico Automático do Sistema */}
       <Card>

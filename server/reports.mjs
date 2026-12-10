@@ -120,7 +120,7 @@ export function generatePrintableHtmlReport(meta, columns, rows) {
 </head>
 <body>
   <header>
-    <img src="/wdtech-logo.png" alt="Logo WDTECH" class="brand-logo" />
+    <img src="/branding/wdtech-logo-v2.png" alt="Logo WDTECH" class="brand-logo" />
     <div>
       <h1>${escapeXml(meta.brand)}</h1>
       <div class="sub">${escapeXml(meta.slogan)} · ${escapeXml(meta.title)}</div>

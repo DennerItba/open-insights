@@ -13,7 +13,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "node --experimental-strip-types --test src/services/fiscal-dashboard.test.js src/services/fiscal-archive.test.js src/services/fiscal-classification.test.js src/services/ansg-adapter.test.js src/services/fiscal-reference.test.js src/services/fiscal-local-core.test.js server/server.test.mjs server/mit.test.mjs server/reforma.test.mjs server/central.test.mjs server/update-workflow.test.mjs server/security-and-recovery.test.mjs server/grade-writer.test.mjs server/ids.test.mjs",
+    "test": "node --experimental-strip-types --test src/services/fiscal-dashboard.test.js src/services/fiscal-archive.test.js src/services/fiscal-classification.test.js src/services/ansg-adapter.test.js src/services/fiscal-reference.test.js src/services/fiscal-local-core.test.js server/server.test.mjs server/mit.test.mjs server/reforma.test.mjs server/central.test.mjs server/update-workflow.test.mjs server/security-and-recovery.test.mjs server/grade-writer.test.mjs server/ids.test.mjs server/auth.test.mjs",
     "fiscal:archive": "node src/services/fiscal-archive-cli.js",
     "fiscal:ansg": "node src/services/ansg-adapter-cli.js",
     "format": "prettier --write .",
@@ -79,6 +79,7 @@
   "devDependencies": {
     "@eslint/js": "^9.32.0",
     "@types/node": "^22.16.5",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.2.0",
@@ -92,6 +93,7 @@
     "globals": "^15.15.0",
     "postgres": "^4.2.0",
     "prettier": "^3.7.3",
+    "qrcode": "^1.5.4",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.56.1",
     "vite": "8.1.5"

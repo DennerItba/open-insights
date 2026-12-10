@@ -855,6 +855,93 @@ export const localApi = {
     requestJson<{ ok: boolean; profile: CompanyFiscalProfile }>("/api/company/profile/sync", { method: "POST" }),
   searchCnae: (q: string, limit = 20) =>
     requestJson<CnaeSearchResponse>(`/api/cnae/search?q=${encodeURIComponent(q)}&limit=${limit}`),
+  getAuthMe: () => requestJson<AuthMeResponse>("/api/auth/me"),
+  login: (username: string, password: string) =>
+    requestJson<{ ok: boolean; user: AuthUser }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () => requestJson<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+  listAuthUsers: () => requestJson<{ users: AuthUserSummary[] }>("/api/auth/users"),
+  createAuthUser: (payload: { username: string; displayName: string; password: string; role: LocalSession["role"] }) =>
+    requestJson<{ ok: boolean; user: AuthUserSummary }>("/api/auth/users", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateAuthUser: (
+    userId: string,
+    payload: { displayName?: string; role?: LocalSession["role"]; active?: boolean; newPassword?: string },
+  ) =>
+    requestJson<{ ok: boolean; user: AuthUserSummary }>(`/api/auth/users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  getRemoteAccess: () => requestJson<RemoteAccessStatus>("/api/remote-access"),
+  saveRemoteAccessConfig: (payload: { lanAccessEnabled?: boolean; requireAuth?: boolean; autoStartWindows?: boolean }) =>
+    requestJson<{ ok: boolean; config: RemoteAccessStatus["config"]; autoStart: RemoteAccessStatus["autoStart"] }>(
+      "/api/remote-access/config",
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  startExternalTunnel: () =>
+    requestJson<{ ok: boolean; tunnel: RemoteAccessStatus["tunnel"] }>("/api/remote-access/tunnel/start", {
+      method: "POST",
+    }),
+  stopExternalTunnel: () =>
+    requestJson<{ ok: boolean; tunnel: RemoteAccessStatus["tunnel"] }>("/api/remote-access/tunnel/stop", {
+      method: "POST",
+    }),
+};
+
+export type AuthUser = {
+  id: string;
+  username: string;
+  displayName: string;
+  role: LocalSession["role"];
+  roleLabel: string;
+  permissions: LocalSession["permissions"];
+  mustChangePassword: boolean;
+};
+
+export type AuthUserSummary = {
+  id: string;
+  username: string;
+  displayName: string;
+  role: LocalSession["role"];
+  roleLabel: string;
+  active: boolean;
+  mustChangePassword?: boolean;
+};
+
+export type AuthMeResponse = {
+  authenticated: boolean;
+  requireAuth: boolean;
+  isRemoteRequest: boolean;
+  viaTunnel: boolean;
+  user: AuthUser | null;
+};
+
+export type RemoteAccessStatus = {
+  config: {
+    lanAccessEnabled: boolean;
+    requireAuth: boolean;
+    externalTunnelEnabled: boolean;
+    autoStartWindows: boolean;
+    updatedAt: string | null;
+  };
+  network: {
+    localhostUrl: string;
+    primaryLanUrl: string | null;
+    lan: Array<{ interface: string; ip: string; url: string }>;
+  };
+  tunnel: {
+    status: "stopped" | "starting" | "running" | "error";
+    publicUrl: string | null;
+    startedAt: string | null;
+    lastError: string | null;
+  };
+  cloudflaredAvailable: boolean;
+  autoStart: { supported: boolean; enabled: boolean };
+  activeSessions: number;
 };
 
 export type CompanyCnaeItem = {

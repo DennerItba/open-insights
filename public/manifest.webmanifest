@@ -1,0 +1,31 @@
+{
+  "name": "WDTECH Fiscal Manager",
+  "short_name": "WDTECH Fiscal",
+  "description": "Inteligência Tributária Nacional — A tecnologia em suas mãos.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1630",
+  "theme_color": "#0b1630",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/branding/wdtech-64-v2.png",
+      "sizes": "64x64",
+      "type": "image/png"
+    },
+    {
+      "src": "/branding/apple-touch-icon-v2.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/branding/wdtech-logo-v2.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

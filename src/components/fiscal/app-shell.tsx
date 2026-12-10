@@ -1,7 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
-import { Bell, ChevronLeft, ChevronRight, Lock, Moon, Sun } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bell, ChevronLeft, ChevronRight, Lock, LogOut, Menu, Moon, Sun, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { LoginScreen } from "@/components/fiscal/login-screen";
 import { FISCAL_MODULES, MODULE_STATUS_META, type ModuleId } from "@/components/fiscal/modules";
 import { AuditView } from "@/components/fiscal/views/audit-view";
 import { CentralGovView } from "@/components/fiscal/views/central-gov-view";
@@ -27,8 +28,10 @@ const THEME_KEY = "wdtech.fiscal.theme";
 const GROUPS = ["Principal", "Catálogos Fiscais", "Reforma e Normas", "Auditoria e Escrita", "Sistema"] as const;
 
 export function FiscalManagerApp() {
+  const queryClient = useQueryClient();
   const [activeId, setActiveId] = useState<ModuleId>("dashboard");
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [dark, setDark] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(THEME_KEY) === "dark";
@@ -37,8 +40,14 @@ export function FiscalManagerApp() {
     }
   });
 
-  const healthQuery = useQuery({ queryKey: ["local", "health"], queryFn: localApi.health });
-  const notifsQuery = useQuery({ queryKey: ["local", "notifications"], queryFn: () => localApi.getNotifications(true) });
+  const authMeQuery = useQuery({ queryKey: ["local", "auth-me"], queryFn: localApi.getAuthMe });
+  const isAuthBlocked = Boolean(authMeQuery.data?.requireAuth && !authMeQuery.data?.authenticated);
+  const healthQuery = useQuery({ queryKey: ["local", "health"], queryFn: localApi.health, enabled: !isAuthBlocked });
+  const notifsQuery = useQuery({
+    queryKey: ["local", "notifications"],
+    queryFn: () => localApi.getNotifications(true),
+    enabled: !isAuthBlocked,
+  });
 
   useEffect(() => {
     const root = document.documentElement;
@@ -99,13 +108,25 @@ export function FiscalManagerApp() {
     }
   }
 
+  if (isAuthBlocked) {
+    return <LoginScreen onLoggedIn={() => void queryClient.invalidateQueries()} />;
+  }
+
   return (
     <div lang="pt-BR" className="flex min-h-screen bg-background text-foreground">
-      {/* Sidebar corporativa azul-marinho recolhível */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/50 lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Sidebar corporativa azul-marinho recolhível (responsiva para mobile/tablet/desktop) */}
       <aside
-        className={`sticky top-0 flex h-screen shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-all duration-200 ${
-          collapsed ? "w-[72px]" : "w-72"
-        }`}
+        className={`fixed inset-y-0 left-0 z-40 flex h-screen shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-all duration-200 lg:sticky lg:top-0 lg:translate-x-0 ${
+          mobileMenuOpen ? "translate-x-0 w-72" : "-translate-x-full lg:translate-x-0"
+        } ${collapsed ? "lg:w-[72px]" : "lg:w-72"}`}
       >
         <div className="flex items-center justify-between border-b border-sidebar-border px-3 py-4">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -124,11 +145,19 @@ export function FiscalManagerApp() {
           <button
             type="button"
             onClick={() => setCollapsed((v) => !v)}
-            className="rounded-md p-1.5 text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+            className="hidden rounded-md p-1.5 text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground lg:inline-flex"
             aria-label={collapsed ? "Expandir menu lateral" : "Recolher menu lateral"}
             title={collapsed ? "Expandir menu" : "Recolher menu"}
           >
             {collapsed ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="rounded-md p-1.5 text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground lg:hidden"
+            aria-label="Fechar menu"
+          >
+            <X className="size-4" />
           </button>
         </div>
 
@@ -149,7 +178,10 @@ export function FiscalManagerApp() {
                     <button
                       key={mod.id}
                       type="button"
-                      onClick={() => setActiveId(mod.id)}
+                      onClick={() => {
+                        setActiveId(mod.id);
+                        setMobileMenuOpen(false);
+                      }}
                       title={`${mod.order}. ${mod.label} (${MODULE_STATUS_META[mod.status].label})`}
                       className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-xs font-medium transition-colors ${
                         isActive
@@ -193,15 +225,27 @@ export function FiscalManagerApp() {
 
       {/* Área principal */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b bg-card/95 px-6 py-3 backdrop-blur">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="font-display text-lg font-bold tracking-tight">
-                {activeModule.order}. {activeModule.label}
-              </h1>
-              <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+        <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b bg-card/95 px-4 py-3 backdrop-blur sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="shrink-0 lg:hidden"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Abrir menu"
+            >
+              <Menu className="size-4" />
+            </Button>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="truncate font-display text-base font-bold tracking-tight sm:text-lg">
+                  {activeModule.order}. {activeModule.label}
+                </h1>
+                <Badge variant={statusMeta.variant} className="hidden sm:inline-flex">{statusMeta.label}</Badge>
+              </div>
+              <p className="hidden truncate text-xs text-muted-foreground sm:block">{activeModule.description}</p>
             </div>
-            <p className="truncate text-xs text-muted-foreground">{activeModule.description}</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -263,10 +307,27 @@ export function FiscalManagerApp() {
             >
               {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
             </Button>
+
+            {authMeQuery.data?.authenticated && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5 text-xs"
+                title={`Sair (${authMeQuery.data.user?.displayName || authMeQuery.data.user?.username})`}
+                onClick={async () => {
+                  await localApi.logout();
+                  await queryClient.invalidateQueries();
+                }}
+              >
+                <LogOut className="size-3.5" />
+                <span className="hidden sm:inline">Sair</span>
+              </Button>
+            )}
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 p-6">{renderContent()}</main>
+        <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">{renderContent()}</main>
       </div>
     </div>
   );

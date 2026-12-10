@@ -53,6 +53,16 @@ import {
   TAX_TREATMENTS,
   TRANSITION_SCHEDULE,
 } from "./reforma-tributaria.mjs";
+import { createAuthUser, createSessionManager, ensureAuthUsersStore, listAuthUsers, updateAuthUser } from "./auth.mjs";
+import {
+  checkWindowsAutoStart,
+  configureWindowsAutoStart,
+  createTunnelManager,
+  findCloudflaredBinary,
+  getLocalNetworkUrls,
+  loadRemoteAccessConfig,
+  saveRemoteAccessConfig,
+} from "./remote-access.mjs";
 import { buildReportMeta, generateCsvReport, generateExcelXmlReport, generatePrintableHtmlReport } from "./reports.mjs";
 import { getRtcCatalogStatus, importRtcCatalog, listRtcVersions, loadLocalRtcCatalog } from "./rtc-catalog.mjs";
 import { simulateReformaTax } from "./simulator.mjs";
@@ -84,6 +94,7 @@ const MIME_TYPES = {
   ".mjs": "application/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".ico": "image/x-icon",
@@ -131,9 +142,22 @@ async function readJsonBody(req, maxBytes = 1024 * 1024) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-function isLocalRequest(req) {
+function isDirectLocalhost(req) {
   const remote = req.socket.remoteAddress || "";
-  return remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+  const isLoopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+  const isProxied = Boolean(req.headers["cf-connecting-ip"] || req.headers["x-forwarded-for"]);
+  return isLoopback && !isProxied;
+}
+
+function isPrivateLanIp(req) {
+  const remote = String(req.socket.remoteAddress || "").replace(/^::ffff:/, "");
+  return (
+    remote === "127.0.0.1" ||
+    remote === "::1" ||
+    remote.startsWith("10.") ||
+    remote.startsWith("192.168.") ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(remote)
+  );
 }
 
 async function resolveSavedAnsgParams(dataDir) {
@@ -215,20 +239,233 @@ async function resolveEffectiveWriteState(dataDir) {
   };
 }
 
-export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir } = {}) {
+export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir, port = Number(process.env.WDTECH_FISCAL_PORT) || 3170 } = {}) {
   const commit = getGitCommit();
   let healthAnsgCache = { checkedAt: 0, connected: false, companyRazaoSocial: "", companyCnpj: "" };
+  const sessionManager = createSessionManager();
+  const tunnelManager = createTunnelManager({ port, dataDir });
 
-  return http.createServer(async (req, res) => {
-    if (!isLocalRequest(req)) {
-      return sendJson(res, 403, { error: "Acesso permitido apenas em localhost (127.0.0.1)." });
-    }
+  async function resolveRequestSession(req) {
+    const authSess = sessionManager.getSessionFromRequest(req);
+    if (authSess) return authSess;
+    return loadSession(dataDir);
+  }
 
+  const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
     const pathname = url.pathname;
     const method = (req.method || "GET").toUpperCase();
+    const directLocal = isDirectLocalhost(req);
+    const viaTunnel = Boolean(req.headers["cf-connecting-ip"] || req.headers["x-forwarded-for"]);
+    const remoteCfg = await loadRemoteAccessConfig(dataDir);
+
+    if (!directLocal && !viaTunnel) {
+      if (!remoteCfg.lanAccessEnabled || !isPrivateLanIp(req)) {
+        return sendJson(res, 403, { error: "Acesso pela rede local não autorizado." });
+      }
+    }
+
+    const authSess = sessionManager.getSessionFromRequest(req);
+    const isPublicApi =
+      pathname === "/api/auth/me" ||
+      pathname === "/api/auth/login" ||
+      pathname === "/api/auth/logout" ||
+      pathname === "/api/health";
+
+    // Exige sessão autenticada individual para qualquer requisição remota (rede local ou túnel HTTPS externo)
+    if (pathname.startsWith("/api/") && !isPublicApi && !authSess && !directLocal) {
+      return sendJson(res, 401, { error: "Autenticação obrigatória. Faça login com seu usuário e senha.", authRequired: true });
+    }
 
     try {
+      // === AUTENTICAÇÃO INDIVIDUAL E ACESSO MULTIPLATAFORMA ===
+      if (pathname === "/api/auth/me" && method === "GET") {
+        await ensureAuthUsersStore(dataDir);
+        return sendJson(res, 200, {
+          authenticated: Boolean(authSess),
+          requireAuth: Boolean(remoteCfg.requireAuth || !directLocal),
+          isRemoteRequest: !directLocal,
+          viaTunnel,
+          user: authSess
+            ? {
+                id: authSess.userId,
+                username: authSess.username,
+                displayName: authSess.operatorName,
+                role: authSess.role,
+                roleLabel: authSess.roleLabel,
+                permissions: authSess.permissions,
+                mustChangePassword: authSess.mustChangePassword,
+              }
+            : null,
+        });
+      }
+
+      if (pathname === "/api/auth/login" && method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          const sess = await sessionManager.login({
+            username: body.username,
+            password: body.password,
+            dataDir,
+          });
+          await appendAuditLog({
+            category: "autenticacao",
+            action: "login",
+            actor: sess.operatorName,
+            message: `Login efetuado por "${sess.username}" (${sess.roleLabel}) via ${viaTunnel ? "Túnel HTTPS" : directLocal ? "Localhost" : "Rede Local"}.`,
+          }, dataDir);
+          res.writeHead(200, {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+            "set-cookie": sessionManager.buildSetCookieHeader(sess.token, req),
+          });
+          return res.end(
+            JSON.stringify({
+              ok: true,
+              user: {
+                id: sess.userId,
+                username: sess.username,
+                displayName: sess.operatorName,
+                role: sess.role,
+                roleLabel: sess.roleLabel,
+                permissions: sess.permissions,
+                mustChangePassword: sess.mustChangePassword,
+              },
+            }),
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Credenciais inválidas.";
+          await appendAuditLog({
+            level: "warn",
+            category: "autenticacao",
+            action: "login_falha",
+            status: "erro",
+            message: `Tentativa de login recusada para "${String(body.username || "").slice(0, 32)}".`,
+          }, dataDir);
+          return sendJson(res, 401, { error: msg });
+        }
+      }
+
+      if (pathname === "/api/auth/logout" && method === "POST") {
+        sessionManager.logoutRequest(req);
+        res.writeHead(200, {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "set-cookie": sessionManager.buildSetCookieHeader("", req, { clear: true }),
+        });
+        return res.end(JSON.stringify({ ok: true }));
+      }
+
+      if (pathname === "/api/auth/users" && method === "GET") {
+        const sess = await resolveRequestSession(req);
+        if (sess.role !== "administrador") {
+          return sendJson(res, 403, { error: "Apenas o perfil Administrador pode consultar usuários." });
+        }
+        return sendJson(res, 200, { users: await listAuthUsers(dataDir) });
+      }
+
+      if (pathname === "/api/auth/users" && method === "POST") {
+        const sess = await resolveRequestSession(req);
+        if (sess.role !== "administrador") {
+          return sendJson(res, 403, { error: "Apenas o perfil Administrador pode cadastrar usuários." });
+        }
+        const body = await readJsonBody(req);
+        const created = await createAuthUser(body, dataDir);
+        await appendAuditLog({
+          category: "autenticacao",
+          action: "criar_usuario",
+          actor: sess.operatorName,
+          message: `Usuário "${created.username}" (${created.roleLabel}) criado.`,
+        }, dataDir);
+        return sendJson(res, 201, { ok: true, user: created });
+      }
+
+      const userPatchMatch = pathname.match(/^\/api\/auth\/users\/([a-f0-9-]+)$/);
+      if (userPatchMatch && method === "PATCH") {
+        const targetId = userPatchMatch[1];
+        const sess = await resolveRequestSession(req);
+        const isSelf = authSess && authSess.userId === targetId;
+        if (sess.role !== "administrador" && !isSelf) {
+          return sendJson(res, 403, { error: "Permissão negada para alterar este usuário." });
+        }
+        const body = await readJsonBody(req);
+        const patch = sess.role === "administrador" ? body : { newPassword: body.newPassword };
+        const updated = await updateAuthUser(targetId, patch, dataDir);
+        await appendAuditLog({
+          category: "autenticacao",
+          action: "atualizar_usuario",
+          actor: sess.operatorName,
+          message: `Usuário "${updated.username}" atualizado (${updated.roleLabel}, ativo=${updated.active}).`,
+        }, dataDir);
+        return sendJson(res, 200, { ok: true, user: updated });
+      }
+
+      if (pathname === "/api/remote-access" && method === "GET") {
+        const net = getLocalNetworkUrls(port);
+        const cloudflaredPath = await findCloudflaredBinary(dataDir);
+        const autoStart = await checkWindowsAutoStart();
+        return sendJson(res, 200, {
+          config: remoteCfg,
+          network: net,
+          tunnel: tunnelManager.getStatus(),
+          cloudflaredAvailable: Boolean(cloudflaredPath),
+          autoStart,
+          activeSessions: sessionManager.activeCount(),
+        });
+      }
+
+      if (pathname === "/api/remote-access/config" && method === "POST") {
+        const sess = await resolveRequestSession(req);
+        if (sess.role !== "administrador") {
+          return sendJson(res, 403, { error: "Apenas o perfil Administrador pode alterar o acesso multiplataforma." });
+        }
+        const body = await readJsonBody(req);
+        const saved = await saveRemoteAccessConfig(body, dataDir);
+        let autoStart = await checkWindowsAutoStart();
+        if (body.autoStartWindows !== undefined) {
+          autoStart = await configureWindowsAutoStart(Boolean(body.autoStartWindows));
+        }
+        await appendAuditLog({
+          category: "seguranca",
+          action: "configurar_acesso_remoto",
+          actor: sess.operatorName,
+          message: `Acesso multiplataforma atualizado (LAN=${saved.lanAccessEnabled}, Auth=${saved.requireAuth}, AutoStart=${saved.autoStartWindows}).`,
+        }, dataDir);
+        return sendJson(res, 200, { ok: true, config: saved, autoStart });
+      }
+
+      if (pathname === "/api/remote-access/tunnel/start" && method === "POST") {
+        const sess = await resolveRequestSession(req);
+        if (sess.role !== "administrador") {
+          return sendJson(res, 403, { error: "Apenas o perfil Administrador pode ativar o túnel HTTPS externo." });
+        }
+        const st = await tunnelManager.start();
+        await saveRemoteAccessConfig({ externalTunnelEnabled: true }, dataDir);
+        await appendAuditLog({
+          category: "seguranca",
+          action: "ativar_tunel_https",
+          actor: sess.operatorName,
+          message: `Túnel HTTPS externo ativado (${st.publicUrl || st.status}).`,
+        }, dataDir);
+        return sendJson(res, 200, { ok: true, tunnel: st });
+      }
+
+      if (pathname === "/api/remote-access/tunnel/stop" && method === "POST") {
+        const sess = await resolveRequestSession(req);
+        if (sess.role !== "administrador") {
+          return sendJson(res, 403, { error: "Apenas o perfil Administrador pode encerrar o túnel HTTPS externo." });
+        }
+        const st = tunnelManager.stop();
+        await saveRemoteAccessConfig({ externalTunnelEnabled: false }, dataDir);
+        await appendAuditLog({
+          category: "seguranca",
+          action: "desativar_tunel_https",
+          actor: sess.operatorName,
+          message: "Túnel HTTPS externo encerrado.",
+        }, dataDir);
+        return sendJson(res, 200, { ok: true, tunnel: st });
+      }
+
       // === API ROUTES ===
       if (pathname === "/api/health" && method === "GET") {
         const version = await getAppVersion();
@@ -1366,7 +1603,15 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       const ext = extname(targetPath).toLowerCase();
       res.writeHead(200, {
         "content-type": MIME_TYPES[ext] || "application/octet-stream",
-        "cache-control": ext === ".html" || pathname.startsWith("/branding/") || pathname === "/favicon.ico" || pathname === "/wdtech-logo.png" ? "no-store" : "public, max-age=31536000, immutable",
+        "cache-control":
+          ext === ".html" ||
+          pathname.startsWith("/branding/") ||
+          pathname === "/favicon.ico" ||
+          pathname === "/wdtech-logo.png" ||
+          pathname === "/manifest.webmanifest" ||
+          pathname === "/sw.js"
+            ? "no-store"
+            : "public, max-age=31536000, immutable",
         "x-content-type-options": "nosniff",
       });
       res.end(content);
@@ -1382,20 +1627,34 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       return sendJson(res, 500, { error: message });
     }
   });
+
+  server.tunnelManager = tunnelManager;
+  return server;
 }
 
 // Start server when run directly
 const isDirect = process.argv[1] && normalize(fileURLToPath(import.meta.url)) === normalize(process.argv[1]);
 if (isDirect) {
   const port = Number(process.env.WDTECH_FISCAL_PORT) || 3170;
-  const host = "127.0.0.1";
-  const server = createFiscalServer();
+  const remoteCfg = await loadRemoteAccessConfig();
+  const host = remoteCfg.lanAccessEnabled ? "0.0.0.0" : "127.0.0.1";
+  const server = createFiscalServer({ port });
   const stopScheduler = startBackgroundScheduler();
-  server.listen(port, host, () => {
-    console.log(`WDTECH Fiscal Manager ativo em http://${host}:${port} (somente leitura no ANSG)`);
+  server.listen(port, host, async () => {
+    const net = getLocalNetworkUrls(port);
+    console.log(`WDTECH Fiscal Manager ativo em ${net.localhostUrl}${net.primaryLanUrl ? ` e ${net.primaryLanUrl}` : ""}`);
+    if (remoteCfg.externalTunnelEnabled) {
+      try {
+        const st = await server.tunnelManager.start();
+        if (st.publicUrl) console.log(`Túnel HTTPS externo ativo em ${st.publicUrl}`);
+      } catch {
+        // segue disponível localmente
+      }
+    }
   });
   const shutdown = () => {
     stopScheduler();
+    server.tunnelManager?.stop();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 2000).unref();
   };
