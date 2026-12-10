@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createMandatoryBackup, verifyBackupIntegrity } from "./backup.mjs";
 import { computeProposalHash, getProposalById, updateProposalStatus } from "./proposals.mjs";
 import { appendAuditLog, getDataDir } from "./store.mjs";
+import { normalizePositiveBigIntId } from "./ids.mjs";
 
 export function isErpWriteEnabled(env = process.env) {
   return String(env.ERP_WRITE_ENABLED || "false").toLowerCase() === "true";
@@ -23,8 +24,12 @@ export async function applyApprovedProposal({
   dataDir = getDataDir(),
   env = process.env,
 }) {
+  companyId = normalizePositiveBigIntId(companyId, "Identificador da empresa");
   const proposal = await getProposalById(companyId, proposalId, dataDir);
   if (!proposal) throw new Error("Proposta não encontrada para a empresa selecionada.");
+  const proposalCompanyId = normalizePositiveBigIntId(proposal.companyId ?? companyId, "Identificador da empresa da proposta");
+  if (proposalCompanyId !== companyId) throw new Error("A proposta pertence a uma empresa diferente da empresa selecionada.");
+  normalizePositiveBigIntId(proposal.productId, "Identificador do produto da proposta");
 
   // 1. Verificar estado de aprovação, duplicidade e vigência futura
   if (proposal.status === "aplicada") {
@@ -245,10 +250,21 @@ export async function revertExecution({
   dataDir = getDataDir(),
   env = process.env,
 }) {
+  companyId = normalizePositiveBigIntId(companyId, "Identificador da empresa");
   const verified = await verifyBackupIntegrity(executionId, dataDir);
   const backup = verified.body;
+  normalizePositiveBigIntId(backup.companyId, "Identificador da empresa do backup");
   if (String(backup.companyId) !== String(companyId)) {
     throw new Error("Isolamento de empresa: este backup pertence a outra empresa.");
+  }
+
+  // Validar IDs do backup antes de consultar qualquer registro BIGINT no PostgreSQL.
+  if (!Array.isArray(backup.records)) throw new Error("Backup inválido: lista de registros ausente.");
+  for (const rec of backup.records) {
+    normalizePositiveBigIntId(rec.productId, "Identificador do produto no backup");
+    if (rec.idGradeTribAliq !== undefined && rec.idGradeTribAliq !== null) {
+      normalizePositiveBigIntId(rec.idGradeTribAliq, "Identificador da linha da grade no backup");
+    }
   }
 
   // Verificar conflitos posteriores no ERP (inclusive linha-a-linha em fs_grade_trib_aliq)
