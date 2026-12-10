@@ -14,12 +14,20 @@ export type HealthInfo = {
 
 export type LocalSession = {
   operatorName: string;
-  role: "leitura" | "auditoria" | "administrador";
+  role: "administrador" | "analista_fiscal" | "aprovador_fiscal" | "operador_autorizado" | "auditor";
+  roleLabel?: string;
   permissions: {
     readAnsg: boolean;
     syncOfficialTables: boolean;
     runAudit: boolean;
+    createProposal?: boolean;
+    approveProposal?: boolean;
+    executeUpdate?: boolean;
+    requestRevert?: boolean;
     configureConnection: boolean;
+    manageUsers?: boolean;
+    viewHistory?: boolean;
+    exportReports?: boolean;
     writeAnsg: boolean;
   };
   ansgWritePolicy: string;
@@ -574,6 +582,41 @@ export type BackupRecordView = {
   integrityValid: boolean;
 };
 
+export type SystemDiagnostics = {
+  checkedAt: string;
+  appVersion: string;
+  mitVersion: string;
+  auxiliaryDbVersion: string;
+  commit: string;
+  backendStatus: string;
+  writeMode: string;
+  erpWriteEnabled: boolean;
+  connection: {
+    host: string;
+    port: number;
+    database: string;
+    user: string;
+    hasSavedPassword: boolean;
+    companyId: string;
+    companyName: string;
+  };
+  session: {
+    operatorName: string;
+    role: string;
+    roleLabel: string;
+    permissions: Record<string, boolean | string>;
+  };
+  disk: { ok: boolean; freeMB: number | null; totalMB: number | null };
+  backups: { total: number; corrupted: number };
+  tables: { totalMonitoradas: number; operacionais: number; atualizadas: number; ncmCount: number; rtcCount: number };
+  sources: { total: number; available: number; unavailable: number };
+  lastUpdateAt: string | null;
+  nextUpdateAt: string | null;
+  recentErrors: Array<{ id: string; timestamp: string; action: string; message: string }>;
+  checks: Array<{ id: string; label: string; ok: boolean; detail: string }>;
+  overallHealthy: boolean;
+};
+
 export const localApi = {
   health: () => requestJson<HealthInfo>("/api/health"),
   getSession: () => requestJson<LocalSession>("/api/session"),
@@ -755,4 +798,6 @@ export const localApi = {
       { method: "POST" },
     ),
   getBackups: () => requestJson<{ backups: BackupRecordView[]; erpWriteEnabled: boolean }>("/api/backups"),
+  getDiagnostics: (checkSources = false) =>
+    requestJson<SystemDiagnostics>(`/api/diagnostics${checkSources ? "?sources=1" : ""}`),
 };

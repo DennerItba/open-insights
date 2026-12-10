@@ -75,48 +75,124 @@ export async function saveConfig(nextConfig, dataDir = getDataDir()) {
   return merged;
 }
 
-const VALID_ROLES = new Set(["leitura", "auditoria", "administrador"]);
+export const ROLE_PERMISSIONS = {
+  administrador: {
+    label: "ADMINISTRADOR",
+    readAnsg: true,
+    syncOfficialTables: true,
+    runAudit: true,
+    createProposal: true,
+    approveProposal: true,
+    executeUpdate: true,
+    requestRevert: true,
+    configureConnection: true,
+    manageUsers: true,
+    viewHistory: true,
+    exportReports: true,
+    writeAnsg: false,
+  },
+  analista_fiscal: {
+    label: "ANALISTA FISCAL",
+    readAnsg: true,
+    syncOfficialTables: true,
+    runAudit: true,
+    createProposal: true,
+    approveProposal: false,
+    executeUpdate: false,
+    requestRevert: false,
+    configureConnection: false,
+    manageUsers: false,
+    viewHistory: true,
+    exportReports: true,
+    writeAnsg: false,
+  },
+  aprovador_fiscal: {
+    label: "APROVADOR FISCAL",
+    readAnsg: true,
+    syncOfficialTables: false,
+    runAudit: true,
+    createProposal: false,
+    approveProposal: true,
+    executeUpdate: false,
+    requestRevert: false,
+    configureConnection: false,
+    manageUsers: false,
+    viewHistory: true,
+    exportReports: true,
+    writeAnsg: false,
+  },
+  operador_autorizado: {
+    label: "OPERADOR AUTORIZADO",
+    readAnsg: true,
+    syncOfficialTables: true,
+    runAudit: true,
+    createProposal: false,
+    approveProposal: false,
+    executeUpdate: true,
+    requestRevert: true,
+    configureConnection: false,
+    manageUsers: false,
+    viewHistory: true,
+    exportReports: true,
+    writeAnsg: false,
+  },
+  auditor: {
+    label: "AUDITOR",
+    readAnsg: true,
+    syncOfficialTables: false,
+    runAudit: true,
+    createProposal: false,
+    approveProposal: false,
+    executeUpdate: false,
+    requestRevert: false,
+    configureConnection: false,
+    manageUsers: false,
+    viewHistory: true,
+    exportReports: true,
+    writeAnsg: false,
+  },
+};
+
+const VALID_ROLES = new Set(Object.keys(ROLE_PERMISSIONS));
+
+function normalizeRole(raw) {
+  if (VALID_ROLES.has(raw)) return raw;
+  if (raw === "auditoria") return "analista_fiscal";
+  if (raw === "leitura") return "auditor";
+  return "administrador";
+}
 
 export async function loadSession(dataDir = getDataDir()) {
   const filePath = join(dataDir, "session.json");
-  const fallback = {
-    operatorName: process.env.USERNAME || "Operador Local",
-    role: "auditoria",
-    permissions: {
-      readAnsg: true,
-      syncOfficialTables: true,
-      runAudit: true,
-      configureConnection: true,
-      writeAnsg: false,
-    },
-    ansgWritePolicy: "BLOQUEADO_ETAPA_1",
-  };
+  const defaultName = process.env.USERNAME || "Operador Local";
   try {
     const raw = await readFile(filePath, "utf8");
     const parsed = JSON.parse(raw);
-    const role = VALID_ROLES.has(parsed.role) ? parsed.role : "auditoria";
+    const role = normalizeRole(parsed.role);
     return {
       operatorName: typeof parsed.operatorName === "string" && parsed.operatorName.trim()
-        ? parsed.operatorName.trim().slice(0, 80) : fallback.operatorName,
+        ? parsed.operatorName.trim().slice(0, 80) : defaultName,
       role,
-      permissions: {
-        readAnsg: true,
-        syncOfficialTables: role === "auditoria" || role === "administrador",
-        runAudit: role === "auditoria" || role === "administrador",
-        configureConnection: role === "administrador" || role === "auditoria",
-        writeAnsg: false,
-      },
-      ansgWritePolicy: "BLOQUEADO_ETAPA_1",
+      roleLabel: ROLE_PERMISSIONS[role].label,
+      permissions: { ...ROLE_PERMISSIONS[role] },
+      ansgWritePolicy: "BLOQUEADO_PADRAO_ERP_WRITE_ENABLED_FALSE",
     };
   } catch {
-    return fallback;
+    const role = "administrador";
+    return {
+      operatorName: defaultName,
+      role,
+      roleLabel: ROLE_PERMISSIONS[role].label,
+      permissions: { ...ROLE_PERMISSIONS[role] },
+      ansgWritePolicy: "BLOQUEADO_PADRAO_ERP_WRITE_ENABLED_FALSE",
+    };
   }
 }
 
 export async function saveSession({ operatorName, role }, dataDir = getDataDir()) {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const current = await loadSession(dataDir);
-  const nextRole = VALID_ROLES.has(role) ? role : current.role;
+  const nextRole = role !== undefined ? normalizeRole(role) : current.role;
   const nextName = typeof operatorName === "string" && operatorName.trim()
     ? operatorName.trim().slice(0, 80) : current.operatorName;
   const saved = {

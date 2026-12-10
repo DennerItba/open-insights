@@ -1,13 +1,36 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getDataDir } from "./store.mjs";
 
 const digest = (text) => createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
+const MIN_FREE_DISK_BYTES = 50 * 1024 * 1024; // 50 MiB mínimo obrigatório
+
+export async function checkDiskSpace(dataDir = getDataDir(), minBytes = MIN_FREE_DISK_BYTES) {
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
+  try {
+    const info = await statfs(dataDir);
+    const freeBytes = Number(info.bavail) * Number(info.bsize);
+    const totalBytes = Number(info.blocks) * Number(info.bsize);
+    return {
+      ok: freeBytes >= minBytes,
+      freeBytes,
+      totalBytes,
+      freeMB: Math.round(freeBytes / (1024 * 1024)),
+      totalMB: Math.round(totalBytes / (1024 * 1024)),
+    };
+  } catch {
+    return { ok: true, freeBytes: null, totalBytes: null, freeMB: null, totalMB: null };
+  }
+}
 
 export async function createMandatoryBackup(payload, dataDir = getDataDir()) {
   if (!payload || !payload.executionId || !payload.companyId || !Array.isArray(payload.records) || payload.records.length === 0) {
     throw new Error("Payload de backup obrigatório inválido ou sem registros afetados.");
+  }
+  const disk = await checkDiskSpace(dataDir);
+  if (!disk.ok) {
+    throw new Error(`Espaço em disco insuficiente para backup obrigatório (${disk.freeMB} MB livres).`);
   }
   const dir = join(dataDir, "backups");
   await mkdir(dir, { recursive: true, mode: 0o700 });

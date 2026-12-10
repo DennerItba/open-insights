@@ -26,15 +26,18 @@ export async function applyApprovedProposal({
   const proposal = await getProposalById(companyId, proposalId, dataDir);
   if (!proposal) throw new Error("Proposta não encontrada para a empresa selecionada.");
 
-  // 1. Verificar estado de aprovação e vigência futura
+  // 1. Verificar estado de aprovação, duplicidade e vigência futura
+  if (proposal.status === "aplicada") {
+    throw new Error(`Execução duplicada bloqueada: proposta ${proposalId.slice(0, 8)} já foi aplicada anteriormente (execução ${proposal.executionId}).`);
+  }
   if (proposal.effectiveDate > today) {
     throw new Error(`Proposta programada para vigência futura (${proposal.effectiveDate}). Aplicação antecipada bloqueada.`);
   }
   if (proposal.status !== "aprovada" || !proposal.approval) {
     throw new Error(`Proposta precisa estar no estado "aprovada" antes da aplicação (estado atual: "${proposal.status}").`);
   }
-  if (role !== "administrador") {
-    throw new Error("Permissão negada: apenas perfil 'administrador' pode aplicar atualizações.");
+  if (role !== "administrador" && role !== "operador_autorizado") {
+    throw new Error("Permissão negada: apenas perfis 'operador_autorizado' ou 'administrador' podem aplicar atualizações.");
   }
 
   // 2. Revalidar integridade da aprovação (hash vinculado)
@@ -235,8 +238,8 @@ export async function revertExecution({
     };
   }
 
-  if (role !== "administrador") {
-    throw new Error("Permissão negada: apenas 'administrador' pode executar reversões.");
+  if (role !== "administrador" && role !== "operador_autorizado") {
+    throw new Error("Permissão negada: apenas 'operador_autorizado' ou 'administrador' podem executar reversões.");
   }
   if (!isErpWriteEnabled(env)) {
     throw new Error("Reversão no ANSG bloqueada por segurança (ERP_WRITE_ENABLED=false).");

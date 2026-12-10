@@ -25,6 +25,7 @@ import { getCentralTablesSummary, syncIbgeMunicipios } from "./central-catalog.m
 import { CONFAZ_CEST_SEGMENTS, importLocalCestCatalog, loadLocalCestCatalog, matchCestForNcm } from "./cest.mjs";
 import { hasProtectedPassword, loadProtectedPassword, saveProtectedPassword } from "./dpapi.mjs";
 import { listBackups } from "./backup.mjs";
+import { runSystemDiagnostics } from "./diagnostics.mjs";
 import { applyApprovedProposal, isErpWriteEnabled, revertExecution } from "./erp-writer.mjs";
 import { cancelImpactJob, getImpactJob, startImpactAnalysisJob } from "./impact-engine.mjs";
 import { analyzeProductWithMit } from "./mit.mjs";
@@ -858,6 +859,9 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const body = await readJsonBody(req);
         const cfg = await loadConfig(dataDir);
         const sess = await loadSession(dataDir);
+        if (!sess.permissions?.createProposal) {
+          return sendJson(res, 403, { error: `Permissão negada: perfil "${sess.roleLabel}" não pode criar propostas fiscais.` });
+        }
         const companyId = String(body.companyId || cfg.companyId || "local");
         const created = await createProposal({ ...body, companyId, actor: sess.operatorName }, dataDir);
         await appendAuditLog({
@@ -946,6 +950,24 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const cfg = await loadConfig(dataDir);
         const backups = await listBackups(cfg.companyId || undefined, dataDir);
         return sendJson(res, 200, { backups, erpWriteEnabled: isErpWriteEnabled() });
+      }
+
+      if (pathname === "/api/diagnostics" && method === "GET") {
+        const version = await getAppVersion();
+        const checkSources = url.searchParams.get("sources") === "1";
+        const diag = await runSystemDiagnostics({ dataDir, appVersion: version, commit, checkSources });
+        return sendJson(res, 200, diag);
+      }
+
+      if (pathname === "/api/diagnostics/export" && method === "GET") {
+        const version = await getAppVersion();
+        const diag = await runSystemDiagnostics({ dataDir, appVersion: version, commit, checkSources: false });
+        res.writeHead(200, {
+          "content-type": "application/json; charset=utf-8",
+          "content-disposition": `attachment; filename="wdtech-diagnostico-${new Date().toISOString().slice(0, 10)}.json"`,
+          "cache-control": "no-store",
+        });
+        return res.end(JSON.stringify(diag, null, 2));
       }
 
       const revMatch = pathname.match(/^\/api\/revert\/([a-f0-9-]+)\/(simulate|apply)$/);

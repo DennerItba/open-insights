@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, CheckCircle2, Database, Eye, EyeOff, Lock, PlugZap, Save, ShieldCheck, UserCog } from "lucide-react";
+import { Activity, Building2, CheckCircle2, Database, Download, Eye, EyeOff, Lock, PlugZap, RefreshCw, Save, ShieldCheck, UserCog } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -37,8 +37,11 @@ export function SettingsView({ onSaved }: { onSaved?: () => void }) {
   } | null>(null);
 
   const [operatorName, setOperatorName] = useState("");
-  const [role, setRole] = useState<LocalSession["role"]>("auditoria");
+  const [role, setRole] = useState<LocalSession["role"]>("administrador");
   const [savingSession, setSavingSession] = useState(false);
+  const [runningDiag, setRunningDiag] = useState(false);
+
+  const diagQuery = useQuery({ queryKey: ["local", "diagnostics"], queryFn: () => localApi.getDiagnostics(false) });
 
   useEffect(() => {
     const cfg = configQuery.data;
@@ -145,6 +148,20 @@ export function SettingsView({ onSaved }: { onSaved?: () => void }) {
       toast.error(err instanceof Error ? err.message : "Erro ao atualizar perfil.");
     } finally {
       setSavingSession(false);
+    }
+  }
+
+  async function handleRunDiagnostics(checkSources = false) {
+    if (runningDiag) return;
+    setRunningDiag(true);
+    try {
+      const fresh = await localApi.getDiagnostics(checkSources);
+      queryClient.setQueryData(["local", "diagnostics"], fresh);
+      toast.success(checkSources ? "Diagnóstico completo + fontes oficiais verificado." : "Diagnóstico técnico atualizado.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao executar diagnóstico.");
+    } finally {
+      setRunningDiag(false);
     }
   }
 
@@ -344,15 +361,17 @@ export function SettingsView({ onSaved }: { onSaved?: () => void }) {
                 />
               </label>
               <label className="block space-y-1.5 text-sm font-medium">
-                <span>Perfil de permissão</span>
+                <span>Perfil de permissão (validado no backend)</span>
                 <select
                   className={inputClass}
                   value={role}
                   onChange={(e) => setRole(e.target.value as LocalSession["role"])}
                 >
-                  <option value="leitura">Leitura (consulta apenas)</option>
-                  <option value="auditoria">Auditoria (consulta + sincronização + triagem)</option>
-                  <option value="administrador">Administrador local</option>
+                  <option value="administrador">ADMINISTRADOR (Configurações, usuários e integrações)</option>
+                  <option value="analista_fiscal">ANALISTA FISCAL (Pesquisa, auditoria, simulação e propostas)</option>
+                  <option value="aprovador_fiscal">APROVADOR FISCAL (Revisão e aprovação/rejeição)</option>
+                  <option value="operador_autorizado">OPERADOR AUTORIZADO (Execução e reversão)</option>
+                  <option value="auditor">AUDITOR (Somente históricos, relatórios e rastreabilidade)</option>
                 </select>
               </label>
               <Button type="button" variant="outline" className="w-full" onClick={() => void handleSaveSession()} disabled={savingSession}>
@@ -365,18 +384,96 @@ export function SettingsView({ onSaved }: { onSaved?: () => void }) {
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
                 <ShieldCheck className="size-4 text-primary" />
-                Política de Segurança — Etapa 1
+                Política de Segurança — Produção
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 text-xs text-muted-foreground">
-              <p>• <strong>Escrita no ANSG:</strong> Desativada permanentemente nesta versão.</p>
-              <p>• <strong>Transações:</strong> Todas as consultas usam <code>SET TRANSACTION READ ONLY</code> e parâmetros seguros.</p>
+              <p>• <strong>Escrita no ANSG:</strong> Controlada por <code>ERP_WRITE_ENABLED=false</code> por padrão.</p>
+              <p>• <strong>Transações:</strong> Leitura em <code>SET TRANSACTION READ ONLY</code> e consultas parametrizadas.</p>
               <p>• <strong>Rede:</strong> Servidor local restrito a <code>127.0.0.1</code>, sem exposição à internet.</p>
-              <p>• <strong>Privacidade:</strong> Nenhum dado de produto ou credencial é transmitido a servidores externos.</p>
+              <p>• <strong>Privacidade:</strong> Senhas protegidas por Windows DPAPI; nunca exibidas em logs ou diagnósticos.</p>
             </CardContent>
           </Card>
         </div>
       </div>
+
+      {/* Diagnóstico Automático do Sistema */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Activity className="size-4 text-primary" />
+                Diagnóstico Automático do Sistema
+              </CardTitle>
+              <CardDescription>
+                Verifica backend, DPAPI, espaço em disco, integridade SHA-256 dos backups, fontes oficiais, permissões e últimos erros técnicos (sem expor senhas).
+              </CardDescription>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" onClick={() => void handleRunDiagnostics(false)} disabled={runningDiag}>
+                <RefreshCw className={`size-3.5 ${runningDiag ? "animate-spin" : ""}`} /> Executar diagnóstico
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => void handleRunDiagnostics(true)} disabled={runningDiag}>
+                Verificar fontes
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const a = document.createElement("a");
+                  a.href = "/api/diagnostics/export";
+                  a.download = "wdtech-diagnostico.json";
+                  a.click();
+                }}
+              >
+                <Download className="size-3.5" /> Exportar diagnóstico
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {diagQuery.data && (
+            <>
+              <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-md border p-2.5">
+                  <p className="text-muted-foreground">Versão App / MIT</p>
+                  <p className="font-mono font-semibold">v{diagQuery.data.appVersion} · {diagQuery.data.commit}</p>
+                </div>
+                <div className="rounded-md border p-2.5">
+                  <p className="text-muted-foreground">Modo de Operação</p>
+                  <p className="font-mono font-semibold">{diagQuery.data.writeMode}</p>
+                </div>
+                <div className="rounded-md border p-2.5">
+                  <p className="text-muted-foreground">Espaço em Disco Livre</p>
+                  <p className="font-mono font-semibold">
+                    {diagQuery.data.disk.freeMB !== null ? `${diagQuery.data.disk.freeMB.toLocaleString("pt-BR")} MB` : "—"}
+                  </p>
+                </div>
+                <div className="rounded-md border p-2.5">
+                  <p className="text-muted-foreground">Fontes / Tabelas</p>
+                  <p className="font-mono font-semibold">
+                    {diagQuery.data.tables.ncmCount.toLocaleString("pt-BR")} NCM · {diagQuery.data.sources.available}/{diagQuery.data.sources.total} fontes
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid gap-2 md:grid-cols-2">
+                {diagQuery.data.checks.map((chk) => (
+                  <div key={chk.id} className="flex items-center justify-between gap-2 rounded-md border p-2.5 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-semibold">{chk.label}</p>
+                      <p className="truncate text-muted-foreground">{chk.detail}</p>
+                    </div>
+                    <Badge variant={chk.ok ? "default" : "destructive"}>{chk.ok ? "OK" : "Atenção"}</Badge>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

@@ -47,7 +47,7 @@ test("store persiste configuração, perfil somente leitura e logs de auditoria"
     const session = await saveSession({ operatorName: "Denner", role: "administrador" }, dir);
     assert.equal(session.operatorName, "Denner");
     assert.equal(session.permissions.writeAnsg, false);
-    assert.equal(session.ansgWritePolicy, "BLOQUEADO_ETAPA_1");
+    assert.match(session.ansgWritePolicy, /BLOQUEADO/);
 
     await appendAuditLog({ category: "teste", action: "validar", message: "Registro de auditoria" }, dir);
     const logs = await readAuditLogs(10, dir);

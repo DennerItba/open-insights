@@ -195,9 +195,12 @@ export async function getProposalById(companyId, proposalId, dataDir = getDataDi
   return list.find((p) => p.id === proposalId) ?? null;
 }
 
-export async function approveProposal(companyId, proposalId, { actor, role }, dataDir = getDataDir()) {
-  if (role !== "administrador") {
-    throw new Error("Permissão negada: apenas usuários com perfil 'administrador' podem aprovar propostas fiscais.");
+export async function approveProposal(companyId, proposalId, { actor, role, isAiProcess = false }, dataDir = getDataDir()) {
+  if (isAiProcess || String(actor || "").toUpperCase() === "IA") {
+    throw new Error("Segregação de funções: processos automatizados de IA não podem aprovar propostas fiscais.");
+  }
+  if (role !== "administrador" && role !== "aprovador_fiscal") {
+    throw new Error("Permissão negada: apenas perfis 'aprovador_fiscal' ou 'administrador' podem aprovar propostas fiscais.");
   }
   const list = await readCompanyProposals(companyId, dataDir);
   const idx = list.findIndex((p) => p.id === proposalId);
