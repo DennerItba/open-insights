@@ -106,7 +106,8 @@ export function generatePrintableHtmlReport(meta, columns, rows) {
   <title>${escapeXml(meta.title)} — WDTECH Fiscal Manager</title>
   <style>
     body { font-family: "Segoe UI", Arial, sans-serif; color: #0f172a; margin: 24px; font-size: 12px; }
-    header { border-bottom: 3px solid #0b1630; padding-bottom: 12px; margin-bottom: 16px; }
+    header { display: flex; align-items: center; gap: 12px; border-bottom: 3px solid #0b1630; padding-bottom: 12px; margin-bottom: 16px; }
+    .brand-logo { width: 42px; height: 42px; object-fit: contain; border-radius: 50%; flex-shrink: 0; }
     h1 { margin: 0; font-size: 18px; color: #0b1630; }
     .sub { font-size: 11px; color: #475569; margin-top: 2px; }
     .meta { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; background: #f8fafc; border: 1px solid #cbd5e1; padding: 10px; margin-bottom: 16px; font-size: 11px; }
@@ -119,8 +120,11 @@ export function generatePrintableHtmlReport(meta, columns, rows) {
 </head>
 <body>
   <header>
-    <h1>${escapeXml(meta.brand)}</h1>
-    <div class="sub">${escapeXml(meta.slogan)} · ${escapeXml(meta.title)}</div>
+    <img src="/wdtech-logo.png" alt="Logo WDTECH" class="brand-logo" />
+    <div>
+      <h1>${escapeXml(meta.brand)}</h1>
+      <div class="sub">${escapeXml(meta.slogan)} · ${escapeXml(meta.title)}</div>
+    </div>
   </header>
   <div class="meta">
     <div><strong>Empresa:</strong> ${escapeXml(meta.companyName)}</div>
