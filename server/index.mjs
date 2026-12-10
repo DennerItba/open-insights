@@ -14,6 +14,7 @@ import {
   testAnsgConnection,
 } from "./ansg.mjs";
 import { inspectAnsgFiscalCatalog } from "./ansg-catalog.mjs";
+import { createAnsgTransactionalExecutor, getAnsgDatabaseIdentity } from "./ansg-writer.mjs";
 import {
   cancelMassAuditJob,
   getActiveMassAuditJob,
@@ -906,33 +907,27 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const sess = await loadSession(dataDir);
         const companyId = cfg.companyId || "local";
 
-        const executor = {
-          async readCurrentProduct(empId, prodId) {
-            try {
-              const params = await resolveSavedAnsgParams(dataDir);
-              const detail = await getAnsgProductDetail(params, empId, prodId, null);
-              if (detail) {
-                return {
-                  ncm: detail.ncm,
-                  cest: detail.cest,
-                  cstIbsCbs: detail.cstIbsCbs,
-                  cClassTrib: detail.cClassTrib,
-                };
-              }
-            } catch {
-              // fallback when ANSG is not connected (for simulation of local proposals)
-            }
-            const list = await listProposals(empId, {}, dataDir);
-            const prop = list.items.find((p) => p.id === propId);
-            if (!prop) return null;
-            const snap = {};
-            for (const c of prop.changes) snap[c.field] = c.beforeValue;
-            return snap;
-          },
-          async applyInTransaction() {
-            throw new Error("Rotina de escrita direta no ANSG requer ERP_WRITE_ENABLED=true e driver de escrita homologado.");
-          },
-        };
+        let executor;
+        try {
+          const params = await resolveSavedAnsgParams(dataDir);
+          executor = createAnsgTransactionalExecutor(params, {
+            authorizedFingerprint: process.env.ERP_AUTHORIZED_DB_FINGERPRINT || "",
+          });
+        } catch {
+          executor = {
+            async readCurrentProduct(empId) {
+              const list = await listProposals(empId, {}, dataDir);
+              const prop = list.items.find((p) => p.id === propId);
+              if (!prop) return null;
+              const snap = {};
+              for (const c of prop.changes) snap[c.field] = c.beforeValue;
+              return snap;
+            },
+            async applyInTransaction() {
+              throw new Error("Conecte-se ao ANSG e configure ERP_WRITE_ENABLED=true + ERP_AUTHORIZED_DB_FINGERPRINT.");
+            },
+          };
+        }
 
         const result = await applyApprovedProposal({
           companyId,
@@ -977,16 +972,10 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const cfg = await loadConfig(dataDir);
         const sess = await loadSession(dataDir);
         const companyId = cfg.companyId || "local";
-        const executor = {
-          async readCurrentProduct(empId, prodId) {
-            const params = await resolveSavedAnsgParams(dataDir);
-            const detail = await getAnsgProductDetail(params, empId, prodId, null);
-            return detail ? { ncm: detail.ncm, cest: detail.cest, cstIbsCbs: detail.cstIbsCbs, cClassTrib: detail.cClassTrib } : null;
-          },
-          async applyInTransaction() {
-            throw new Error("Reversão direta no ANSG requer ERP_WRITE_ENABLED=true.");
-          },
-        };
+        const params = await resolveSavedAnsgParams(dataDir);
+        const executor = createAnsgTransactionalExecutor(params, {
+          authorizedFingerprint: process.env.ERP_AUTHORIZED_DB_FINGERPRINT || "",
+        });
         const result = await revertExecution({
           executionId: execId,
           companyId,

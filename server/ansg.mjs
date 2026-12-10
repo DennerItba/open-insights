@@ -517,7 +517,7 @@ export async function searchAnsgIbsCbs(connParams, { q = "", cst = "" } = {}) {
       WHERE (${cstFilter === ""} OR cst = ${cstFilter})
         AND (${term === ""} OR classtrib ILIKE ${like} OR nome_classtrib ILIKE ${like} OR descricao_classtrib ILIKE ${like})
       ORDER BY cst ASC, classtrib ASC
-      LIMIT 60
+      LIMIT ${term === "" ? 500 : 60}
     `;
     return {
       available: true,
