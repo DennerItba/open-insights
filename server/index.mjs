@@ -13,6 +13,7 @@ import {
   searchAnsgProducts,
   testAnsgConnection,
 } from "./ansg.mjs";
+import { inspectAnsgFiscalCatalog } from "./ansg-catalog.mjs";
 import {
   cancelMassAuditJob,
   getActiveMassAuditJob,
@@ -33,6 +34,16 @@ import {
   searchLocalNcm,
   syncOfficialNcm,
 } from "./ncm.mjs";
+import {
+  COMMERCIAL_SEGMENTS,
+  COMPANY_REGIMES,
+  evaluateReformaAudit,
+  LEGAL_BASE,
+  TAX_TREATMENTS,
+  TRANSITION_SCHEDULE,
+} from "./reforma-tributaria.mjs";
+import { getRtcCatalogStatus, importRtcCatalog, listRtcVersions, loadLocalRtcCatalog } from "./rtc-catalog.mjs";
+import { simulateReformaTax } from "./simulator.mjs";
 import { getOfficialSourcesStatus } from "./sources.mjs";
 import { appendAuditLog, getDataDir, loadConfig, loadSession, readAuditLogs, saveConfig, saveSession } from "./store.mjs";
 
@@ -543,6 +554,134 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const limit = Number(url.searchParams.get("limit")) || 100;
         const logs = await readAuditLogs(limit, dataDir);
         return sendJson(res, 200, { logs });
+      }
+
+      if (pathname === "/api/reforma/overview" && method === "GET") {
+        const rtcStatus = await getRtcCatalogStatus(dataDir);
+        return sendJson(res, 200, {
+          legalBase: LEGAL_BASE,
+          schedule: TRANSITION_SCHEDULE,
+          treatments: TAX_TREATMENTS,
+          segments: COMMERCIAL_SEGMENTS,
+          regimes: Object.values(COMPANY_REGIMES),
+          rtcStatus,
+        });
+      }
+
+      if (pathname === "/api/rtc/status" && method === "GET") {
+        return sendJson(res, 200, await getRtcCatalogStatus(dataDir));
+      }
+
+      if (pathname === "/api/rtc/versions" && method === "GET") {
+        return sendJson(res, 200, { versions: await listRtcVersions(dataDir) });
+      }
+
+      if (pathname === "/api/rtc/catalog" && method === "GET") {
+        const q = (url.searchParams.get("q") || "").trim().toLowerCase();
+        const cst = (url.searchParams.get("cst") || "").trim();
+        try {
+          const { snapshot, catalog } = await loadLocalRtcCatalog(dataDir);
+          const classtribs = (catalog.classtribs || []).filter((item) => {
+            if (cst && item.cst !== cst) return false;
+            if (q) {
+              return (
+                item.cClassTrib.includes(q) ||
+                item.nome.toLowerCase().includes(q) ||
+                item.descricao.toLowerCase().includes(q) ||
+                item.lc214.toLowerCase().includes(q)
+              );
+            }
+            return true;
+          });
+          return sendJson(res, 200, {
+            available: true,
+            snapshot,
+            csts: catalog.csts || [],
+            classtribs: classtribs.slice(0, 120),
+            totalClassTribs: classtribs.length,
+          });
+        } catch {
+          return sendJson(res, 200, { available: false, snapshot: null, csts: [], classtribs: [], totalClassTribs: 0 });
+        }
+      }
+
+      if (pathname === "/api/rtc/import" && method === "POST") {
+        const body = await readJsonBody(req, 16 * 1024 * 1024);
+        const imported = await importRtcCatalog(body, {
+          source: body.source || "Portal Nacional NF-e (importação local)",
+          version: body.version || "IT 2025.002",
+          publishedAt: body.publishedAt,
+        }, dataDir);
+        await appendAuditLog({
+          category: "reforma",
+          action: "importar_tabela_rtc",
+          message: `Tabela oficial IBS/CBS importada (${imported.snapshot.cstCount} CSTs, ${imported.snapshot.cClassTribCount} cClassTribs · ${imported.snapshot.version}).`,
+          meta: { sha256: imported.snapshot.sha256 },
+        }, dataDir);
+        return sendJson(res, 200, { ok: true, snapshot: imported.snapshot });
+      }
+
+      if (pathname === "/api/rtc/sync-ansg" && method === "POST") {
+        const params = await resolveSavedAnsgParams(dataDir);
+        const raw = await searchAnsgIbsCbs(params, { q: "", cst: "" });
+        if (!raw.available) {
+          return sendJson(res, 404, { error: "Tabelas tb_cst_ibs_cbs e tb_classtrib não encontradas nesta instância do ANSG." });
+        }
+        const imported = await importRtcCatalog(
+          { csts: raw.csts, classtribs: raw.classtribs },
+          { source: "ERP ANSG (public.tb_cst_ibs_cbs / public.tb_classtrib — leitura)", version: "ANSG-RO" },
+          dataDir,
+        );
+        await appendAuditLog({
+          category: "reforma",
+          action: "sincronizar_rtc_ansg",
+          message: `Catálogo CST/cClassTrib versionado a partir do ANSG (${imported.snapshot.cstCount} CSTs, ${imported.snapshot.cClassTribCount} cClassTribs).`,
+          meta: { sha256: imported.snapshot.sha256 },
+        }, dataDir);
+        return sendJson(res, 200, { ok: true, snapshot: imported.snapshot });
+      }
+
+      if (pathname === "/api/reforma/simulate" && method === "POST") {
+        const body = await readJsonBody(req);
+        const sim = simulateReformaTax(body);
+        await appendAuditLog({
+          category: "simulador",
+          action: "simular_reforma",
+          message: sim.bloqueado
+            ? `Simulação bloqueada por pendências (${sim.pendencias.length}) para data ${sim.referenceDate}.`
+            : `Simulação executada (${sim.referenceDate} · CST ${sim.cstIbsCbs}/${sim.cClassTrib} · Total IBS/CBS R$ ${sim.resultado.totalTributosIbsCbs}).`,
+        }, dataDir);
+        return sendJson(res, 200, sim);
+      }
+
+      if (pathname === "/api/reforma/audit" && method === "POST") {
+        const body = await readJsonBody(req);
+        let rtcCatalog = null;
+        let ncmCatalog = null;
+        try { rtcCatalog = (await loadLocalRtcCatalog(dataDir)).catalog; } catch { /* optional */ }
+        try { ncmCatalog = (await loadLocalNcm(dataDir)).catalog; } catch { /* optional */ }
+        const cestLocalCatalog = await loadLocalCestCatalog(dataDir);
+        const report = evaluateReformaAudit({
+          product: body.product || {},
+          rtcCatalog,
+          ncmCatalog,
+          cestLocalCatalog,
+          companyRegime: body.companyRegime || "lucro_real",
+          documentType: body.documentType || "NFE",
+          referenceDate: body.referenceDate || new Date().toISOString().slice(0, 10),
+        });
+        return sendJson(res, 200, report);
+      }
+
+      if (pathname === "/api/ansg/catalog" && method === "GET") {
+        const params = await resolveSavedAnsgParams(dataDir);
+        const catalog = await inspectAnsgFiscalCatalog(params);
+        await appendAuditLog({
+          category: "ansg",
+          action: "inspecionar_catalogo",
+          message: `Catálogo PostgreSQL ANSG inspecionado em leitura (${catalog.totalColumnsMapped} colunas fiscais, ${catalog.totalTriggersFound} triggers).`,
+        }, dataDir);
+        return sendJson(res, 200, catalog);
       }
 
       if (pathname.startsWith("/api/")) {

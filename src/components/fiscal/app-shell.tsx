@@ -7,10 +7,13 @@ import { AuditView } from "@/components/fiscal/views/audit-view";
 import { ConsultaMitView } from "@/components/fiscal/views/consulta-mit-view";
 import { DashboardView } from "@/components/fiscal/views/dashboard-view";
 import { HistoryView } from "@/components/fiscal/views/history-view";
+import { LegislacaoView } from "@/components/fiscal/views/legislacao-view";
 import { NcmTablesView } from "@/components/fiscal/views/ncm-tables-view";
 import { PlaceholderView } from "@/components/fiscal/views/placeholder-view";
 import { ProductsView } from "@/components/fiscal/views/products-view";
+import { ReformaTributariaView } from "@/components/fiscal/views/reforma-tributaria-view";
 import { SettingsView } from "@/components/fiscal/views/settings-view";
+import { SimulatorView } from "@/components/fiscal/views/simulator-view";
 import { TaxCodesView } from "@/components/fiscal/views/tax-codes-view";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -68,6 +71,12 @@ export function FiscalManagerApp() {
         return <TaxCodesView kind="ibs-cbs" onOpenSettings={() => setActiveId("configuracoes")} />;
       case "cclasstrib":
         return <TaxCodesView kind="cclasstrib" onOpenSettings={() => setActiveId("configuracoes")} />;
+      case "reforma-tributaria":
+        return <ReformaTributariaView onOpenSettings={() => setActiveId("configuracoes")} />;
+      case "legislacao":
+        return <LegislacaoView />;
+      case "simulacao-tributaria":
+        return <SimulatorView />;
       case "auditoria-fiscal":
         return <AuditView onOpenSettings={() => setActiveId("configuracoes")} />;
       case "historico-reversao":

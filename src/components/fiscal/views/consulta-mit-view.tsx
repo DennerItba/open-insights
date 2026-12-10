@@ -36,6 +36,9 @@ export function ConsultaMitView({ onOpenSettings }: { onOpenSettings: () => void
   const [query, setQuery] = useState("");
   const [filterHint, setFilterHint] = useState<"todos" | "codigo" | "ean" | "ncm" | "descricao">("todos");
   const [referenceDate, setReferenceDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [sheetTab, setSheetTab] = useState<
+    "identificacao" | "tributacao_atual" | "reforma" | "fundamentacao" | "comparativo" | "historico"
+  >("identificacao");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<MitAnalysisResult | null>(null);
 
@@ -235,6 +238,88 @@ export function ConsultaMitView({ onOpenSettings }: { onOpenSettings: () => void
                 <AlertTitle>Aviso de Governança Tributária</AlertTitle>
                 <AlertDescription>{result.avisoConformidade}</AlertDescription>
               </Alert>
+
+              {/* Ficha Tributária Completa do Produto — 6 Abas */}
+              <div className="space-y-3 border-t pt-4">
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: "identificacao", label: "IDENTIFICAÇÃO" },
+                      { id: "tributacao_atual", label: "TRIBUTAÇÃO ATUAL" },
+                      { id: "reforma", label: "REFORMA TRIBUTÁRIA" },
+                      { id: "fundamentacao", label: "FUNDAMENTAÇÃO LEGAL" },
+                      { id: "comparativo", label: "COMPARATIVO FISCAL" },
+                      { id: "historico", label: "HISTÓRICO" },
+                    ] as const
+                  ).map((t) => (
+                    <Button
+                      key={t.id}
+                      type="button"
+                      size="sm"
+                      variant={sheetTab === t.id ? "default" : "outline"}
+                      onClick={() => setSheetTab(t.id)}
+                    >
+                      {t.label}
+                    </Button>
+                  ))}
+                </div>
+
+                {sheetTab === "identificacao" && (
+                  <div className="grid gap-2 rounded-md border p-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                    <div><strong>Código interno:</strong> <span className="font-mono">{result.produto.id || "—"}</span></div>
+                    <div><strong>EAN / GTIN:</strong> <span className="font-mono">{result.produto.ean || "Não informado"}</span></div>
+                    <div><strong>Descrição:</strong> {result.produto.descricao || "—"}</div>
+                    <div><strong>Marca:</strong> {result.produto.marca || "Não informado"}</div>
+                    <div><strong>Fabricante:</strong> {result.produto.fabricante || "Não informado"}</div>
+                    <div><strong>NCM / CEST:</strong> <span className="font-mono">{result.produto.ncmAtual || "—"} / {result.produto.cestAtual || "—"}</span></div>
+                  </div>
+                )}
+
+                {sheetTab === "tributacao_atual" && (
+                  <div className="grid gap-2 rounded-md border p-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                    <div><strong>ICMS / ICMS-ST:</strong> Conforme grade e UF no ANSG</div>
+                    <div><strong>CST ICMS:</strong> <span className="font-mono">{result.produto.cstAtual || "Não informado"}</span></div>
+                    <div><strong>CSOSN:</strong> <span className="font-mono">{result.produto.csosnAtual || "Não informado"}</span></div>
+                    <div><strong>PIS / COFINS:</strong> Vigente em 2026 (extinção prevista em 2027)</div>
+                    <div><strong>IPI / CFOP:</strong> Dependente da operação fiscal</div>
+                    <div><strong>Benefícios fiscais:</strong> Exige verificação por UF e ato concessivo</div>
+                  </div>
+                )}
+
+                {sheetTab === "reforma" && (
+                  <div className="grid gap-2 rounded-md border p-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                    <div><strong>CST IBS/CBS:</strong> <span className="font-mono">{result.ibsCbs.cstIbsCbs || "Pendente"}</span></div>
+                    <div><strong>cClassTrib:</strong> <span className="font-mono">{result.ibsCbs.cClassTrib || "Pendente"}</span></div>
+                    <div><strong>IBS Estadual / Municipal:</strong> Pendente de regra aprovada</div>
+                    <div><strong>CBS:</strong> Pendente de regra aprovada</div>
+                    <div><strong>Reduções / Tratamento:</strong> LC 214/2025 (sem inferência por NCM isolado)</div>
+                    <div><strong>Imposto Seletivo / Vigência:</strong> {result.referenceDate}</div>
+                  </div>
+                )}
+
+                {sheetTab === "fundamentacao" && (
+                  <div className="space-y-1.5 rounded-md border p-3 text-xs">
+                    <p><strong>Base Legal Principal:</strong> EC 132/2023 · LC 214/2025 · LC 227/2026 · Decreto 12.955/2026 · Res. CGSN 196/2026</p>
+                    <p><strong>Ato Normativo NCM:</strong> {result.ncmOficial?.act || "Sem ato NCM localizado"}</p>
+                    <p><strong>Fonte Oficial:</strong> Receita Federal / Siscomex Classif · Portal Nacional NF-e · Planalto</p>
+                    <p><strong>Vigência NCM:</strong> {result.ncmOficial ? `${result.ncmOficial.validFrom} a ${result.ncmOficial.validTo}` : "Não verificada"}</p>
+                    <p><strong>Justificativa:</strong> {result.avisoConformidade}</p>
+                  </div>
+                )}
+
+                {sheetTab === "comparativo" && (
+                  <div className="rounded-md border p-3 text-xs text-muted-foreground">
+                    Consulte a tabela <strong>Comparativo Fiscal Detalhado</strong> abaixo com valor atual no ANSG, referência encontrada, divergência, evidência legal e situação de aprovação (gravação bloqueada nesta etapa).
+                  </div>
+                )}
+
+                {sheetTab === "historico" && (
+                  <div className="space-y-1 rounded-md border p-3 text-xs text-muted-foreground">
+                    <p><strong>Referência NCM utilizada:</strong> {result.ncmSnapshot ? `SHA-256 ${result.ncmSnapshot.sha256.slice(0, 16)}… (${result.ncmSnapshot.count.toLocaleString("pt-BR")} códigos)` : "Não carregada"}</p>
+                    <p><strong>Alterações propostas / aprovadas no ANSG:</strong> Nenhuma gravação executada (modo somente leitura ativo).</p>
+                  </div>
+                )}
+              </div>
             </CardContent>
           </Card>
 

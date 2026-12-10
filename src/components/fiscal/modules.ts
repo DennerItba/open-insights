@@ -153,8 +153,8 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     shortLabel: "Reforma",
     group: "Reforma e Normas",
     icon: Landmark,
-    status: "nao_implementado",
-    description: "Módulo de acompanhamento da transição tributária LC 214/25 (planejado para a Etapa 2).",
+    status: "operacional",
+    description: "Cronograma 2026–2033, 16 tratamentos tributários, 17 segmentos, regimes (Simples/Normal) e mapeamento real ANSG.",
   },
   {
     id: "legislacao",
@@ -163,8 +163,8 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     shortLabel: "Legislação",
     group: "Reforma e Normas",
     icon: BookOpen,
-    status: "nao_implementado",
-    description: "Acervo versionado de atos legais e notas técnicas oficiais (planejado para a Etapa 2).",
+    status: "operacional",
+    description: "Base legal oficial atualizada: EC 132/2023, LC 214/2025, LC 227/2026, Decreto 12.955/2026, Res. CGSN 196/2026 e Portal NF-e.",
   },
   {
     id: "tabelas-governamentais",
@@ -193,8 +193,8 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     shortLabel: "Simulação",
     group: "Auditoria e Escrita",
     icon: Calculator,
-    status: "nao_implementado",
-    description: "Simulador comparativo por vigência, UF e regime tributário (planejado para a Etapa 2).",
+    status: "operacional",
+    description: "Simulador IBS/CBS com aritmética decimal exata (BigInt), reduções, diferimento, crédito presumido e vigência 2026–2033.",
   },
   {
     id: "atualizacao-individual",

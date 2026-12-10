@@ -354,6 +354,108 @@ export type MassAuditJobView = {
   }>;
 };
 
+export type ReformaOverview = {
+  legalBase: Array<{
+    id: string;
+    norma: string;
+    publicacao: string;
+    vigencia: string;
+    orgao: string;
+    url: string;
+    resumo: string;
+  }>;
+  schedule: Array<{
+    periodo: string;
+    startYear: number;
+    endYear: number;
+    fase: string;
+    tipoAliquota: string;
+    cbsTestePercentual: number | null;
+    ibsEstadualTestePercentual: number | null;
+    ibsMunicipalTestePercentual: number | null;
+    icmsIssReducaoPercentual: number;
+    pisCofinsExtinto: boolean;
+    impostoSeletivoAtivo: boolean;
+    regras: string;
+  }>;
+  treatments: Array<{
+    id: string;
+    nome: string;
+    cstTipico: string;
+    fundamento: string;
+    condicoes: string;
+    excecoes: string;
+  }>;
+  segments: Array<{
+    id: string;
+    nome: string;
+    anexos: string[];
+    alerta: string;
+  }>;
+  regimes: Array<{
+    id: string;
+    nome: string;
+    recolheIbsCbsForaDas: boolean;
+    observacao: string;
+  }>;
+  rtcStatus: {
+    available: boolean;
+    sha256?: string;
+    source?: string;
+    version?: string;
+    publishedAt?: string;
+    checkedAt?: string;
+    cstCount: number;
+    cClassTribCount: number;
+    totalCount: number;
+    message?: string;
+  };
+};
+
+export type TaxSimulationResult = {
+  bloqueado: boolean;
+  pendencias: string[];
+  referenceDate: string;
+  stage: ReformaOverview["schedule"][number];
+  regime: ReformaOverview["regimes"][number];
+  cstIbsCbs: string;
+  cClassTrib: string;
+  fundamentoLegal: string;
+  avisoSimulacao?: string;
+  resultado: {
+    valorBruto: string;
+    desconto: string;
+    acrescimos: string;
+    baseCalculo: string;
+    aliquotaEfetivaIbsEstadual: string;
+    aliquotaEfetivaIbsMunicipal: string;
+    aliquotaEfetivaCbs: string;
+    valorIbsEstadual: string;
+    valorIbsMunicipal: string;
+    valorCbs: string;
+    valorDiferido: string;
+    valorCreditoPresumido: string;
+    totalTributosIbsCbs: string;
+    valorTotalComTributos: string;
+  } | null;
+};
+
+export type AnsgCatalogMap = {
+  database: string;
+  inspectedAt: string;
+  readOnly: boolean;
+  totalColumnsMapped: number;
+  totalTriggersFound: number;
+  domains: Array<{
+    domain: string;
+    availableInAnsg: boolean;
+    matchedCount: number;
+    sampleFields: Array<{ table: string; column: string; type: string }>;
+  }>;
+  missingDomains: string[];
+  notice: string;
+};
+
 export const localApi = {
   health: () => requestJson<HealthInfo>("/api/health"),
   getSession: () => requestJson<LocalSession>("/api/session"),
@@ -460,4 +562,15 @@ export const localApi = {
     if (params.pageSize) qs.set("pageSize", String(params.pageSize));
     return requestJson<{ available: boolean; job: MassAuditJobView | null }>(`/api/audit/latest?${qs.toString()}`);
   },
+  getReformaOverview: () => requestJson<ReformaOverview>("/api/reforma/overview"),
+  syncRtcFromAnsg: () =>
+    requestJson<{ ok: boolean; snapshot: ReformaOverview["rtcStatus"] }>("/api/rtc/sync-ansg", { method: "POST" }),
+  importRtcJson: (payload: Record<string, unknown>) =>
+    requestJson<{ ok: boolean; snapshot: ReformaOverview["rtcStatus"] }>("/api/rtc/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  simulateReforma: (payload: Record<string, unknown>) =>
+    requestJson<TaxSimulationResult>("/api/reforma/simulate", { method: "POST", body: JSON.stringify(payload) }),
+  getAnsgCatalog: () => requestJson<AnsgCatalogMap>("/api/ansg/catalog"),
 };
