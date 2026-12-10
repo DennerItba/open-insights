@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Lock, Moon, ShieldCheck, Sun } from "lucide-react";
+import { Bell, ChevronLeft, ChevronRight, Lock, Moon, ShieldCheck, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { FISCAL_MODULES, MODULE_STATUS_META, type ModuleId } from "@/components/fiscal/modules";
 import { AuditView } from "@/components/fiscal/views/audit-view";
+import { CentralGovView } from "@/components/fiscal/views/central-gov-view";
 import { ConsultaMitView } from "@/components/fiscal/views/consulta-mit-view";
 import { DashboardView } from "@/components/fiscal/views/dashboard-view";
 import { HistoryView } from "@/components/fiscal/views/history-view";
@@ -12,6 +13,7 @@ import { NcmTablesView } from "@/components/fiscal/views/ncm-tables-view";
 import { PlaceholderView } from "@/components/fiscal/views/placeholder-view";
 import { ProductsView } from "@/components/fiscal/views/products-view";
 import { ReformaTributariaView } from "@/components/fiscal/views/reforma-tributaria-view";
+import { ReportsView } from "@/components/fiscal/views/reports-view";
 import { SettingsView } from "@/components/fiscal/views/settings-view";
 import { SimulatorView } from "@/components/fiscal/views/simulator-view";
 import { TaxCodesView } from "@/components/fiscal/views/tax-codes-view";
@@ -34,6 +36,7 @@ export function FiscalManagerApp() {
   });
 
   const healthQuery = useQuery({ queryKey: ["local", "health"], queryFn: localApi.health });
+  const notifsQuery = useQuery({ queryKey: ["local", "notifications"], queryFn: () => localApi.getNotifications(true) });
 
   useEffect(() => {
     const root = document.documentElement;
@@ -62,7 +65,9 @@ export function FiscalManagerApp() {
       case "classificacao-ncm":
         return <NcmTablesView showGovMatrix={false} />;
       case "tabelas-governamentais":
-        return <NcmTablesView showGovMatrix={true} />;
+        return <CentralGovView />;
+      case "relatorios":
+        return <ReportsView />;
       case "cest":
         return <TaxCodesView kind="cest" onOpenSettings={() => setActiveId("configuracoes")} />;
       case "cst-csosn":
@@ -215,6 +220,23 @@ export function FiscalManagerApp() {
             <Badge variant="outline" className="gap-1 text-xs">
               <Lock className="size-3" /> Somente leitura ANSG
             </Badge>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="relative"
+              onClick={() => setActiveId("tabelas-governamentais")}
+              aria-label="Central de notificações fiscais"
+              title="Central de notificações fiscais"
+            >
+              <Bell className="size-4" />
+              {(notifsQuery.data?.unreadCount ?? 0) > 0 && (
+                <span className="absolute -right-1 -top-1 flex size-4 items-center justify-center rounded-full bg-destructive text-[10px] font-bold text-white">
+                  {Math.min(9, notifsQuery.data?.unreadCount ?? 0)}
+                </span>
+              )}
+            </Button>
 
             <Button
               type="button"

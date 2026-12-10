@@ -233,8 +233,8 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     shortLabel: "Relatórios",
     group: "Sistema",
     icon: FileBarChart2,
-    status: "nao_implementado",
-    description: "Relatórios gerenciais PDF/CSV consolidados (planejado para a Etapa 2; exportação JSON ativa na Auditoria).",
+    status: "operacional",
+    description: "Exportação profissional em PDF (impressão), Excel (.xls) e CSV com cabeçalho WDTECH, fonte oficial e fundamento legal.",
   },
   {
     id: "configuracoes",

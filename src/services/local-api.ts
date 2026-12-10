@@ -456,6 +456,88 @@ export type AnsgCatalogMap = {
   notice: string;
 };
 
+export type CentralSummary = {
+  tables: {
+    totalMonitoradas: number;
+    operacionais: number;
+    atualizadas: number;
+    pendentes: number;
+    rows: Array<{
+      id: string;
+      nome: string;
+      fonte: string;
+      url: string;
+      tipo: string;
+      tributo: string;
+      frequenciaPadrao: string;
+      versaoAtual: string;
+      ultimaConsulta: string | null;
+      ultimaAtualizacao: string | null;
+      quantidadeRegistros: number;
+      sha256: string | null;
+      situacao: string;
+      operacional: boolean;
+    }>;
+  };
+  updateConfig: {
+    autoUpdateEnabled: boolean;
+    dailyTime: string;
+    checkOnStartup: boolean;
+    runWithWindows: boolean;
+    timeoutMs: number;
+    notificationsEnabled: boolean;
+    retentionPolicy: string;
+    dataDir: string;
+    enabledSources: string[];
+    lastRunAt: string | null;
+    nextRunAt: string | null;
+  };
+  notificationsUnread: number;
+  normativasTotal: number;
+  normativasAguardandoRevisao: number;
+};
+
+export type UpdateRunView = {
+  id: string;
+  status: "running" | "completed" | "completed_with_errors" | "cancelled";
+  startedAt: string;
+  finishedAt: string | null;
+  totalSteps: number;
+  completedSteps: number;
+  progress: number;
+  currentTarget: string | null;
+  results: Array<{ target: string; status: string; count: number; detail: string; durationMs: number }>;
+};
+
+export type NotificationItem = {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  priority: "alta" | "media" | "baixa";
+  tributo: string;
+  companyId: string;
+  read: boolean;
+  createdAt: string;
+};
+
+export type DigitalLibraryItem = {
+  id: string;
+  tipo: string;
+  norma: string;
+  orgao: string;
+  publicacao: string;
+  vigencia: string;
+  vigenciaEstado: string;
+  tributo: string;
+  url: string | null;
+  resumo: string;
+  ncms: string[];
+  cests: string[];
+  sha256?: string;
+  revisaoHumanaObrigatoria: boolean;
+};
+
 export const localApi = {
   health: () => requestJson<HealthInfo>("/api/health"),
   getSession: () => requestJson<LocalSession>("/api/session"),
@@ -573,4 +655,44 @@ export const localApi = {
   simulateReforma: (payload: Record<string, unknown>) =>
     requestJson<TaxSimulationResult>("/api/reforma/simulate", { method: "POST", body: JSON.stringify(payload) }),
   getAnsgCatalog: () => requestJson<AnsgCatalogMap>("/api/ansg/catalog"),
+  getCentralSummary: () => requestJson<CentralSummary>("/api/central/summary"),
+  saveUpdateConfig: (payload: Record<string, unknown>) =>
+    requestJson<CentralSummary["updateConfig"]>("/api/central/update-config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  startCentralUpdate: (targets?: string[]) =>
+    requestJson<{ id: string; status: string; totalSteps: number }>("/api/central/update/run", {
+      method: "POST",
+      body: JSON.stringify({ targets }),
+    }),
+  getCentralUpdateRun: (id: string) => requestJson<UpdateRunView>(`/api/central/update/${encodeURIComponent(id)}`),
+  cancelCentralUpdateRun: (id: string) =>
+    requestJson<UpdateRunView>(`/api/central/update/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  syncIbge: () =>
+    requestJson<{ ok: boolean; snapshot: { count: number; version: string; sha256: string } }>("/api/central/ibge/sync", {
+      method: "POST",
+    }),
+  getNotifications: (unreadOnly = false) =>
+    requestJson<{ total: number; unreadCount: number; items: NotificationItem[] }>(
+      `/api/notifications${unreadOnly ? "?unreadOnly=1" : ""}`,
+    ),
+  markNotificationsRead: (id = "ALL") =>
+    requestJson<{ ok: boolean }>("/api/notifications/read", { method: "POST", body: JSON.stringify({ id }) }),
+  searchLibrary: (params: { q?: string; ncm?: string; vigenciaEstado?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    if (params.ncm) qs.set("ncm", params.ncm);
+    if (params.vigenciaEstado) qs.set("vigenciaEstado", params.vigenciaEstado);
+    return requestJson<{ total: number; items: DigitalLibraryItem[] }>(`/api/library?${qs.toString()}`);
+  },
+  processNormative: (payload: { fileName: string; format: string; content: string }) =>
+    requestJson<{
+      id: string;
+      normaIdentificada: string;
+      ncms: string[];
+      artigos: string[];
+      vigenciaEstado: string;
+      sha256: string;
+    }>("/api/library/process", { method: "POST", body: JSON.stringify(payload) }),
 };

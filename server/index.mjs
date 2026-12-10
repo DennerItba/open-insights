@@ -21,8 +21,10 @@ import {
   loadPersistedCompanyAudit,
   startMassAuditJob,
 } from "./audit-jobs.mjs";
+import { getCentralTablesSummary, syncIbgeMunicipios } from "./central-catalog.mjs";
 import { CONFAZ_CEST_SEGMENTS, importLocalCestCatalog, loadLocalCestCatalog, matchCestForNcm } from "./cest.mjs";
 import { hasProtectedPassword, loadProtectedPassword, saveProtectedPassword } from "./dpapi.mjs";
+import { cancelImpactJob, getImpactJob, startImpactAnalysisJob } from "./impact-engine.mjs";
 import { analyzeProductWithMit } from "./mit.mjs";
 import {
   auditProductsWithLocalNcm,
@@ -34,6 +36,8 @@ import {
   searchLocalNcm,
   syncOfficialNcm,
 } from "./ncm.mjs";
+import { extractNormativeMetadata, saveProcessedDocument, searchDigitalLibrary } from "./normative-processor.mjs";
+import { listNotifications, markNotificationRead } from "./notifications.mjs";
 import {
   COMMERCIAL_SEGMENTS,
   COMPANY_REGIMES,
@@ -42,10 +46,19 @@ import {
   TAX_TREATMENTS,
   TRANSITION_SCHEDULE,
 } from "./reforma-tributaria.mjs";
+import { buildReportMeta, generateCsvReport, generateExcelXmlReport, generatePrintableHtmlReport } from "./reports.mjs";
 import { getRtcCatalogStatus, importRtcCatalog, listRtcVersions, loadLocalRtcCatalog } from "./rtc-catalog.mjs";
 import { simulateReformaTax } from "./simulator.mjs";
 import { getOfficialSourcesStatus } from "./sources.mjs";
 import { appendAuditLog, getDataDir, loadConfig, loadSession, readAuditLogs, saveConfig, saveSession } from "./store.mjs";
+import {
+  cancelUpdateRun,
+  getUpdateRun,
+  loadUpdateConfig,
+  saveUpdateConfig,
+  startBackgroundScheduler,
+  startUpdateRun,
+} from "./update-engine.mjs";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const projectRoot = join(__dirname, "..");
@@ -684,6 +697,247 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         return sendJson(res, 200, catalog);
       }
 
+      // === MISSÃO 04: CENTRAL NACIONAL DE ATUALIZAÇÕES ===
+      if (pathname === "/api/central/summary" && method === "GET") {
+        const [tables, updateConfig, notifs, library] = await Promise.all([
+          getCentralTablesSummary(dataDir),
+          loadUpdateConfig(dataDir),
+          listNotifications({}, dataDir),
+          searchDigitalLibrary({}, dataDir),
+        ]);
+        const importedDocs = library.items.filter((d) => d.tipo === "documento_importado");
+        return sendJson(res, 200, {
+          tables,
+          updateConfig,
+          notificationsUnread: notifs.unreadCount,
+          normativasTotal: library.total,
+          normativasAguardandoRevisao: importedDocs.length,
+        });
+      }
+
+      if (pathname === "/api/central/update-config" && method === "GET") {
+        return sendJson(res, 200, await loadUpdateConfig(dataDir));
+      }
+
+      if (pathname === "/api/central/update-config" && method === "POST") {
+        const body = await readJsonBody(req);
+        const launcherPath = join(projectRoot, "WDTECH-Fiscal-Manager.vbs");
+        const saved = await saveUpdateConfig(body, { dataDir, launcherPath });
+        await appendAuditLog({
+          category: "central",
+          action: "salvar_agendamento",
+          message: `Configuração de atualização salva (automática: ${saved.autoUpdateEnabled ? "Sim" : "Não"}, horário: ${saved.dailyTime}, Windows: ${saved.runWithWindows ? "Sim" : "Não"}).`,
+        }, dataDir);
+        return sendJson(res, 200, saved);
+      }
+
+      if (pathname === "/api/central/ibge/sync" && method === "POST") {
+        const synced = await syncIbgeMunicipios(dataDir);
+        await appendAuditLog({
+          category: "central",
+          action: "sincronizar_ibge",
+          message: `Tabela de Municípios IBGE sincronizada (${synced.snapshot.count} municípios · SHA-256 ${synced.snapshot.sha256.slice(0, 12)}…).`,
+        }, dataDir);
+        return sendJson(res, 200, { ok: true, ...synced });
+      }
+
+      if (pathname === "/api/central/update/run" && method === "POST") {
+        const body = await readJsonBody(req);
+        const targets = Array.isArray(body.targets) && body.targets.length ? body.targets : ["ncm", "municipios_ibge", "fontes_oficiais"];
+        const started = startUpdateRun({ targets, dataDir });
+        return sendJson(res, 202, started);
+      }
+
+      const updGetMatch = pathname.match(/^\/api\/central\/update\/([a-f0-9-]+)$/);
+      if (updGetMatch && method === "GET") {
+        const run = getUpdateRun(updGetMatch[1]);
+        if (!run) return sendJson(res, 404, { error: "Execução de atualização não encontrada." });
+        return sendJson(res, 200, run);
+      }
+
+      const updCancelMatch = pathname.match(/^\/api\/central\/update\/([a-f0-9-]+)\/cancel$/);
+      if (updCancelMatch && method === "POST") {
+        const cancelled = cancelUpdateRun(updCancelMatch[1]);
+        if (!cancelled) return sendJson(res, 404, { error: "Execução não encontrada." });
+        return sendJson(res, 200, cancelled);
+      }
+
+      if (pathname === "/api/notifications" && method === "GET") {
+        const data = await listNotifications({
+          companyId: url.searchParams.get("companyId") || undefined,
+          tributo: url.searchParams.get("tributo") || undefined,
+          priority: url.searchParams.get("priority") || undefined,
+          unreadOnly: url.searchParams.get("unreadOnly") === "1",
+        }, dataDir);
+        return sendJson(res, 200, data);
+      }
+
+      if (pathname === "/api/notifications/read" && method === "POST") {
+        const body = await readJsonBody(req);
+        return sendJson(res, 200, await markNotificationRead(body.id || "ALL", dataDir));
+      }
+
+      if (pathname === "/api/library" && method === "GET") {
+        const data = await searchDigitalLibrary({
+          q: url.searchParams.get("q") || "",
+          ncm: url.searchParams.get("ncm") || "",
+          vigenciaEstado: url.searchParams.get("vigenciaEstado") || "",
+        }, dataDir);
+        return sendJson(res, 200, data);
+      }
+
+      if (pathname === "/api/library/process" && method === "POST") {
+        const body = await readJsonBody(req, 8 * 1024 * 1024);
+        if (typeof body.content !== "string" || !body.content.trim()) {
+          return sendJson(res, 400, { error: "Informe o conteúdo textual do documento normativo." });
+        }
+        const extracted = extractNormativeMetadata(body.content, {
+          fileName: String(body.fileName || "normativa.txt").slice(0, 120),
+          format: String(body.format || "txt").slice(0, 12),
+        });
+        await saveProcessedDocument(extracted, body.content, dataDir);
+        await appendAuditLog({
+          category: "biblioteca",
+          action: "processar_normativa",
+          message: `Documento "${extracted.normaIdentificada}" processado (${extracted.ncms.length} NCMs, ${extracted.artigos.length} artigos — aguardando revisão humana).`,
+        }, dataDir);
+        return sendJson(res, 200, extracted);
+      }
+
+      if (pathname === "/api/impact/jobs" && method === "POST") {
+        const body = await readJsonBody(req);
+        const params = await resolveSavedAnsgParams(dataDir);
+        if (!params.companyId) return sendJson(res, 400, { error: "Selecione uma empresa em Configurações." });
+        const started = startImpactAnalysisJob({
+          companyId: params.companyId,
+          affectedNcms: Array.isArray(body.affectedNcms) ? body.affectedNcms : [],
+          futureNcms: Array.isArray(body.futureNcms) ? body.futureNcms : [],
+          approvedNcms: Array.isArray(body.approvedNcms) ? body.approvedNcms : [],
+          conflictingNcms: Array.isArray(body.conflictingNcms) ? body.conflictingNcms : [],
+          dataDir,
+          fetchPage: (page, pageSize) => searchAnsgProducts(params, params.companyId, { filter: "todos", page, pageSize }, null),
+        });
+        return sendJson(res, 202, started);
+      }
+
+      const impGetMatch = pathname.match(/^\/api\/impact\/jobs\/([a-f0-9-]+)$/);
+      if (impGetMatch && method === "GET") {
+        const cfg = await loadConfig(dataDir);
+        const job = getImpactJob(impGetMatch[1], cfg.companyId || undefined, {
+          page: Number(url.searchParams.get("page")) || 1,
+          pageSize: Number(url.searchParams.get("pageSize")) || 25,
+          statusFilter: url.searchParams.get("status") || "todos",
+        });
+        if (!job) return sendJson(res, 404, { error: "Análise de impacto não encontrada." });
+        return sendJson(res, 200, job);
+      }
+
+      const impCancelMatch = pathname.match(/^\/api\/impact\/jobs\/([a-f0-9-]+)\/cancel$/);
+      if (impCancelMatch && method === "POST") {
+        const cancelled = cancelImpactJob(impCancelMatch[1]);
+        if (!cancelled) return sendJson(res, 404, { error: "Análise de impacto não encontrada." });
+        return sendJson(res, 200, cancelled);
+      }
+
+      if (pathname === "/api/reports/export" && method === "GET") {
+        const type = url.searchParams.get("type") || "historico_fontes";
+        const format = url.searchParams.get("format") || "csv";
+        const [cfg, sess, tables, logs, lib, audit] = await Promise.all([
+          loadConfig(dataDir),
+          loadSession(dataDir),
+          getCentralTablesSummary(dataDir),
+          readAuditLogs(200, dataDir),
+          searchDigitalLibrary({}, dataDir),
+          loadConfig(dataDir).then((c) => (c.companyId ? loadPersistedCompanyAudit(c.companyId, dataDir) : null)),
+        ]);
+
+        let title = "Histórico das Fontes Governamentais";
+        let columns = [];
+        let rows = [];
+
+        if (type === "novas_normativas" || type === "vigencia_futura") {
+          title = type === "vigencia_futura" ? "Alterações com Vigência Futura" : "Novas Normativas e Base Legal";
+          columns = [
+            { key: "norma", label: "Normativa" },
+            { key: "orgao", label: "Órgão Emissor" },
+            { key: "publicacao", label: "Publicação" },
+            { key: "vigencia", label: "Vigência" },
+            { key: "vigenciaEstado", label: "Estado" },
+          ];
+          rows = type === "vigencia_futura"
+            ? lib.items.filter((i) => i.vigenciaEstado === "vigencia_futura" || i.vigenciaEstado === "transicao")
+            : lib.items;
+        } else if (type === "divergencias" || type === "pendencias" || type === "produtos_afetados") {
+          title =
+            type === "divergencias"
+              ? "Divergências Fiscais Identificadas"
+              : type === "pendencias"
+                ? "Pendências de Classificação Fiscal"
+                : "Produtos Potencialmente Afetados";
+          columns = [
+            { key: "id", label: "Código" },
+            { key: "descricao", label: "Descrição" },
+            { key: "ean", label: "EAN" },
+            { key: "ncm", label: "NCM" },
+            { key: "cest", label: "CEST" },
+            { key: "status", label: "Situação" },
+          ];
+          rows = (audit?.rows || []).filter((r) => (type === "divergencias" ? r.status === "divergencia_identificada" : true)).slice(0, 1000);
+        } else if (type === "falhas_sincronizacao") {
+          title = "Falhas de Sincronização e Logs Técnicos";
+          columns = [
+            { key: "timestamp", label: "Data/Hora" },
+            { key: "category", label: "Categoria" },
+            { key: "action", label: "Ação" },
+            { key: "status", label: "Status" },
+            { key: "message", label: "Mensagem" },
+          ];
+          rows = logs.filter((l) => l.status === "erro" || l.category === "central");
+        } else {
+          title = "Histórico e Situação das Tabelas Governamentais";
+          columns = [
+            { key: "nome", label: "Tabela / Informação" },
+            { key: "fonte", label: "Fonte Governamental" },
+            { key: "versaoAtual", label: "Versão Atual" },
+            { key: "quantidadeRegistros", label: "Registros" },
+            { key: "situacao", label: "Situação" },
+          ];
+          rows = tables.rows;
+        }
+
+        const meta = buildReportMeta({
+          title,
+          companyName: cfg.companyName || (cfg.companyId ? `Empresa ${cfg.companyId}` : "Não selecionada"),
+          analyst: sess.operatorName,
+          version: await getAppVersion(),
+        });
+
+        if (format === "xls") {
+          const xml = generateExcelXmlReport(meta, columns, rows);
+          res.writeHead(200, {
+            "content-type": "application/vnd.ms-excel; charset=utf-8",
+            "content-disposition": `attachment; filename="wdtech-${type}.xls"`,
+            "cache-control": "no-store",
+          });
+          return res.end(xml);
+        }
+        if (format === "html") {
+          const html = generatePrintableHtmlReport(meta, columns, rows);
+          res.writeHead(200, {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+          });
+          return res.end(html);
+        }
+        const csv = generateCsvReport(meta, columns, rows);
+        res.writeHead(200, {
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": `attachment; filename="wdtech-${type}.csv"`,
+          "cache-control": "no-store",
+        });
+        return res.end(csv);
+      }
+
       if (pathname.startsWith("/api/")) {
         return sendJson(res, 404, { error: "Endpoint não encontrado." });
       }
@@ -729,10 +983,12 @@ if (isDirect) {
   const port = Number(process.env.WDTECH_FISCAL_PORT) || 3170;
   const host = "127.0.0.1";
   const server = createFiscalServer();
+  const stopScheduler = startBackgroundScheduler();
   server.listen(port, host, () => {
     console.log(`WDTECH Fiscal Manager ativo em http://${host}:${port} (somente leitura no ANSG)`);
   });
   const shutdown = () => {
+    stopScheduler();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 2000).unref();
   };
