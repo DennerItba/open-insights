@@ -10,6 +10,19 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import type { ModuleId } from "@/components/fiscal/modules";
 import { localApi, type FiscalProposal, type MitAnalysisResult } from "@/services/local-api";
 
+const POSTGRES_BIGINT_MAX = 9223372036854775807n;
+
+function isPersistableAnsgProductId(value: string | undefined): boolean {
+  const raw = String(value ?? "").trim();
+  if (!/^\\d+$/.test(raw)) return false;
+  try {
+    const id = BigInt(raw);
+    return id > 0n && id <= POSTGRES_BIGINT_MAX;
+  } catch {
+    return false;
+  }
+}
+
 export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId) => void }) {
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
@@ -31,6 +44,7 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
   const writeAuthorized = Boolean(writePolicyQuery.data?.effectiveWriteEnabled);
   const canApplyNow = Boolean(writePolicyQuery.data?.canCurrentUserExecute);
   const blockReasons = writePolicyQuery.data?.blockReasons ?? [];
+  const canCreateProposal = Boolean(mit && isPersistableAnsgProductId(mit.produto.id));
 
   async function handleSearch() {
     if (!query.trim() || searching) return;
@@ -53,6 +67,10 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
 
   async function handleCreateProposal() {
     if (!mit || busy) return;
+    if (!isPersistableAnsgProductId(mit.produto.id)) {
+      toast.error("A pesquisa não retornou um produto cadastrado no ANSG. Pesquise pelo código interno ou EAN de um produto antes de gerar uma proposta.");
+      return;
+    }
     const changes: Array<{ field: string; table: string; beforeValue: string; afterValue: string }> = [];
     if (selectedFields["ncm"] && proposedNcm.trim()) {
       changes.push({ field: "ncm", table: "public.eq_prod", beforeValue: mit.produto.ncmAtual, afterValue: proposedNcm.replace(/\D/g, "") });
@@ -71,7 +89,7 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
     setBusy(true);
     try {
       const created = await localApi.createProposal({
-        productId: mit.produto.id || "CONSULTA",
+        productId: mit.produto.id,
         productDescription: mit.produto.descricao || mit.ncmOficial?.description || "Produto",
         ean: mit.produto.ean,
         changes,
@@ -203,6 +221,15 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
                 <Badge variant="secondary">{mit.classificacaoLabel}</Badge>
               </div>
 
+              {!canCreateProposal && (
+                <Alert variant="destructive">
+                  <AlertTitle>Produto não localizado no cadastro do ANSG</AlertTitle>
+                  <AlertDescription>
+                    Esta consulta é apenas informativa. Não é possível gerar proposta ou gravar alterações sem um código interno numérico de produto retornado pelo ANSG.
+                  </AlertDescription>
+                </Alert>
+              )}
+
               {/* Comparador em 3 Colunas */}
               <div className="overflow-x-auto rounded-md border">
                 <table className="w-full text-left text-xs">
@@ -271,7 +298,13 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
 
               {/* Botões obrigatórios do fluxo individual */}
               <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="secondary" onClick={() => void handleCreateProposal()} disabled={busy}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => void handleCreateProposal()}
+                  disabled={busy || !canCreateProposal}
+                  title={!canCreateProposal ? "Somente produtos com código numérico real do ANSG podem gerar propostas." : "Gerar proposta para o produto cadastrado no ANSG"}
+                >
                   <Scale className="size-4" /> Selecionar alterações / Gerar proposta
                 </Button>
                 <Button type="button" variant="outline" onClick={() => void handleSimulate()} disabled={!activeProposal || busy}>
