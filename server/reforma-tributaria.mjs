@@ -1,3 +1,4 @@
+import { selectiveTaxReview } from "./fiscal-regime.mjs";
 import { normalizeNcm } from "../src/services/fiscal-local-core.js";
 import { matchCestForNcm, normalizeCest } from "./cest.mjs";
 import { validateCstAndClassTrib } from "./rtc-catalog.mjs";
@@ -160,7 +161,7 @@ export const TAX_TREATMENTS = [
   { id: "transferencia", nome: "Transferências", cstTipico: "410", fundamento: "LC 214/2025, art. 6º, II", condicoes: "Remessa de bens entre estabelecimentos do mesmo titular.", excecoes: "Conferir obrigações acessórias e CFOP." },
   { id: "exportacao", nome: "Exportações", cstTipico: "410", fundamento: "CF/88; LC 214/2025, arts. 79 a 81", condicoes: "Exportação direta ou indireta de bens e serviços com manutenção integral de créditos.", excecoes: "Exige comprovação efetiva da saída ao exterior." },
   { id: "importacao", nome: "Importações", cstTipico: "000", fundamento: "LC 214/2025, arts. 63 a 78", condicoes: "Incidência de IBS e CBS na importação de bens materiais, imateriais e serviços.", excecoes: "Regimes aduaneiros especiais e imunidades." },
-  { id: "imposto_seletivo", nome: "Imposto Seletivo (IS)", cstTipico: "IS", fundamento: "EC 132/2023; LC 214/2025, arts. 409 a 440", condicoes: "Bens prejudiciais à saúde ou ao meio ambiente (veículos, embarcações, cigarros, bebidas alcoólicas e açucaradas, minerais extraídos).", excecoes: "Vigência a partir de 2027; alíquotas definidas em lei ordinária." },
+  { id: "imposto_seletivo", nome: "Imposto Seletivo (IS)", cstTipico: "IS", fundamento: "EC 132/2023; LC 214/2025, arts. 409 a 440", condicoes: "Bens prejudiciais à saúde ou ao meio ambiente (veículos, embarcações, cigarros, bebidas alcoólicas e açucaradas, minerais extraídos).", excecoes: "Vigência a partir de 2027; alíquotas de 2027 disciplinadas pela MP 1.399/2026, sujeita a alterações e conversão." },
 ];
 
 export const COMMERCIAL_SEGMENTS = [
@@ -249,13 +250,20 @@ export function evaluateReformaAudit({
   const cClassTrib = String(product.cClassTrib || "").trim();
 
   const stage = getTransitionStage(referenceDate);
-  const regimeInfo = COMPANY_REGIMES[companyRegime] ?? COMPANY_REGIMES.lucro_real;
+  const regimeInfo = COMPANY_REGIMES[companyRegime] ?? { id: "nao_confirmado", nome: "Regime não confirmado", recolheIbsCbsForaDas: null, observacao: "Confirme a classificação e a vigência da empresa." };
 
   const issues = [];
   let hasDivergence = false;
   let hasIncomplete = false;
   let hasSourceUnavailable = false;
   let hasUnparameterized = false;
+
+  if (regimeInfo.id === "nao_confirmado") {
+    hasIncomplete = true;
+    issues.push({ campo: "Regime tributário", severidade: "alta", mensagem: regimeInfo.observacao });
+  }
+  const impostoSeletivo = selectiveTaxReview(referenceDate, ncmRaw);
+  if (impostoSeletivo.status === "candidato_anexo_xvii") issues.push({ campo: "IS", severidade: "alta", mensagem: "NCM candidato ao IS: verificar exceções, operação e sujeito passivo antes de aplicar alíquota." });
 
   if (conflictingRules) {
     issues.push({ campo: "Regra Tributária", severidade: "alta", mensagem: "Conflito detectado entre referências/regras normativas aplicáveis; bloqueado para revisão especializada." });
@@ -293,7 +301,7 @@ export function evaluateReformaAudit({
   // CST IBS/CBS + cClassTrib
   const rtcCheck = validateCstAndClassTrib(rtcCatalog, cstIbsCbs, cClassTrib, referenceDate, documentType);
   if (rtcCheck.status === "ausente") {
-    if (regimeInfo.recolheIbsCbsForaDas) {
+    if (regimeInfo.recolheIbsCbsForaDas === true) {
       hasIncomplete = true;
       issues.push({ campo: "IBS/CBS", severidade: "alta", mensagem: `CST IBS/CBS e cClassTrib ausentes para empresa no regime "${regimeInfo.nome}".` });
     } else {
@@ -325,6 +333,7 @@ export function evaluateReformaAudit({
     referenceDate,
     stage,
     regime: regimeInfo,
+    impostoSeletivo,
     rtcValidation: rtcCheck,
     classificacao,
     classificacaoLabel: AUDIT_STATUSES[classificacao],
