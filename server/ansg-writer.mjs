@@ -188,6 +188,7 @@ export function createAnsgTransactionalExecutor(
             LEFT JOIN ${tx(safeSchema)}.tb_ncm n ON n.id_ncm = p.id_ncm
             LEFT JOIN ${tx(safeSchema)}.tb_cest c ON c.id_cest = n.id_cest
             WHERE p.id_prod = ${prodId}
+              AND EXISTS (SELECT 1 FROM ${tx(safeSchema)}.eq_prod_com com WHERE com.id_prod = p.id_prod AND com.id_emp = ${empId})
             LIMIT 1
           `;
           if (!row) return null;
@@ -316,6 +317,9 @@ export function createAnsgTransactionalExecutor(
             return { affectedRows: totalAffectedRows, expectedAffectedRows, gradeAudit: { affectedLines } };
           }
 
+          const [membership] = await tx`SELECT id_prod_com FROM ${tx(safeSchema)}.eq_prod_com WHERE id_emp = ${empId} AND id_prod = ${prodId} FOR UPDATE`;
+          if (!membership) throw new Error("Produto não vinculado à empresa selecionada.");
+
           // 2. Separar campos de produto (ncm) e campos de grade tributária (cstIbsCbs / cClassTrib)
           const ncmChanges = changes.filter((c) => c.field === "ncm");
           const gradeChanges = changes.filter((c) => c.field === "cstIbsCbs" || c.field === "cClassTrib");
@@ -329,8 +333,8 @@ export function createAnsgTransactionalExecutor(
             const targetCode = String(ch.afterValue || "").replace(/\D/g, "");
             const [ncmRow] = await tx`
               SELECT id_ncm FROM ${tx(safeSchema)}.tb_ncm
-              WHERE codigo = ${targetCode}
-              ORDER BY CASE WHEN COALESCE(valida, 'SIM') <> 'NAO' THEN 0 ELSE 1 END, id_ncm ASC
+              WHERE codigo = ${targetCode} AND COALESCE(UPPER(valida), 'NAO') = 'SIM'
+              ORDER BY id_ncm ASC
               LIMIT 1
             `;
             if (!ncmRow) {
@@ -363,6 +367,11 @@ export function createAnsgTransactionalExecutor(
               throw new Error(
                 `Grade tributária ${grade.idGradeTrib} é compartilhada por ${grade.sharedCompaniesCount} empresas (${grade.sharedCompanies.join(", ")}). Gravação interrompida para preservar o isolamento entre empresas.`,
               );
+            }
+
+            // Mesmo NCM não comprova que os demais produtos tenham o mesmo tratamento fiscal.
+            if (grade.sharedProductsCount > 1 && grade.isHomogeneousNcm && !allowSharedGrade) {
+              throw new Error(`Grade tributária ${grade.idGradeTrib} compartilhada por ${grade.sharedProductsCount} produtos: revisão de impacto e autorização conjunta obrigatórias.`);
             }
 
             // Proteção de grade compartilhada por produtos heterogêneos (NCMs distintos)
