@@ -4,8 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { localApi, type OfficialRtcInspection, type OfficialRtcCalculation, type OfficialRtcOperation } from "@/services/local-api";
 
-type Props = { ncm: string; cst: string; cClassTrib: string; referenceDate: string; initial?: OfficialRtcInspection | null | undefined };
-export function OfficialRtcPanel({ ncm, cst, cClassTrib, referenceDate, initial }: Props) {
+type Props = { ncm: string; cst: string; cClassTrib: string; referenceDate: string; initial?: OfficialRtcInspection | null | undefined; onSelect?: (cst:string,cClassTrib:string)=>void };
+export function OfficialRtcPanel({ ncm, cst, cClassTrib, referenceDate, initial, onSelect }: Props) {
   const status = useQuery({ queryKey:["local","official-rtc-status"], queryFn:localApi.getOfficialRtcStatus, retry:false });
   const [doc,setDoc] = useState<"55"|"65">("55");
   const [fields,setFields] = useState<Record<string,string>>({});
@@ -14,6 +14,15 @@ export function OfficialRtcPanel({ ncm, cst, cClassTrib, referenceDate, initial 
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const [withIS,setWithIS] = useState(false);
+  const [candidateSearch,setCandidateSearch] = useState("");
+  const [candidateCst,setCandidateCst] = useState("");
+  const [candidates,setCandidates] = useState<Awaited<ReturnType<typeof localApi.getOfficialRtcCandidates>>|null>(null);
+  async function searchCandidates(){
+    setBusy(true); setError(""); setCandidates(null);
+    try { setCandidates(await localApi.getOfficialRtcCandidates({ncm,referenceDate,documentType:doc,cst:candidateCst,query:candidateSearch})); }
+    catch(e){setError(e instanceof Error?e.message:"Falha na pesquisa de classificações.");}
+    finally{setBusy(false);}
+  }
   const key=[ncm,cst,cClassTrib,referenceDate,doc,fields["cAtivSN"],fields["anexos"]].join("|");
   const result=checked?.key===key?checked.result:null;
   const profile=useQuery({queryKey:["local","company-profile"],queryFn:localApi.getCompanyProfile});
@@ -54,6 +63,11 @@ export function OfficialRtcPanel({ ncm, cst, cClassTrib, referenceDate, initial 
       <p className="text-sm">NCM {ncm||"—"} · CST {cst||"—"} · cClassTrib {cClassTrib||"—"} · {referenceDate}</p>
       <label className="text-xs">Documento <select className="ml-2 rounded border bg-background p-2" value={doc} onChange={e=>setDoc(e.target.value as "55"|"65")}><option value="55">NF-e</option><option value="65">NFC-e</option></select></label>
       <Button disabled={busy||!ncm||!cst||!cClassTrib} onClick={()=>void validate()} className="ml-2">Validar enquadramento RFB</Button>
+      {onSelect&&<div className="space-y-2 rounded border p-3">
+        <p className="text-sm font-medium">Pesquisar classificações candidatas</p>
+        <div className="flex flex-wrap gap-2"><input aria-label="Filtrar CST" placeholder="CST (opcional)" maxLength={3} value={candidateCst} onChange={e=>setCandidateCst(e.target.value)} className="w-28 rounded border bg-background p-2 text-xs"/><input aria-label="Filtrar classificação" placeholder="Descrição ou código" value={candidateSearch} onChange={e=>setCandidateSearch(e.target.value)} className="flex-1 rounded border bg-background p-2 text-xs"/><Button disabled={busy||!ncm} onClick={()=>void searchCandidates()}>Pesquisar na RFB</Button></div>
+        {candidates&&<><p className="text-xs">{candidates.reason}{candidates.truncated?" Resultado parcial; refine a pesquisa.":""}{candidates.failed?` ${candidates.failed} consultas falharam.`:""}</p><div className="max-h-64 space-y-2 overflow-auto">{candidates.items.map(c=><div key={c.codigo} className="flex items-center justify-between gap-3 border-b pb-2 text-xs"><span>{c.cst} / {c.codigo} · {c.descricaoTratamentoTributario||c.descricao}</span><Button size="sm" variant="outline" onClick={()=>{onSelect(c.cst,c.codigo);setCandidates(null);setChecked(null);setCalculation(null);}}>Selecionar</Button></div>)}</div></>}
+      </div>}
       {result && <div className="rounded border p-3 text-xs space-y-1">
         <p><strong>{result.status}</strong> — {result.reason}</p>
         <p>{result.classification?.descricaoTratamentoTributario||result.classification?.descricao}</p>
