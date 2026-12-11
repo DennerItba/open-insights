@@ -1,12 +1,14 @@
 // Service Worker — WDTECH Fiscal Manager (PWA)
 // Política estrita de segurança: NUNCA faz cache de /api/*, credenciais ou dados fiscais sensíveis.
-const CACHE_NAME = "wdtech-fiscal-shell-v2";
+const CACHE_NAME = "wdtech-fiscal-shell-v3";
 const STATIC_ASSETS = [
   "/manifest.webmanifest",
   "/branding/wdtech-v2.ico",
   "/branding/wdtech-64-v2.png",
   "/branding/wdtech-logo-v2.png",
   "/branding/apple-touch-icon-v2.png",
+  "/branding/wdtech-192-v3.png",
+  "/branding/wdtech-512-v3.png",
 ];
 
 self.addEventListener("install", (event) => {
