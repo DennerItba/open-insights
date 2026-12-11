@@ -2,7 +2,7 @@
 ; Pré-requisito: executar `npm run build` antes de compilar o instalador com ISCC.exe
 
 #define MyAppName "WDTECH Fiscal Manager"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "WDTECH"
 #define MyAppSubtitle "Inteligencia Tributaria Nacional"
 #define MyAppLauncher "WDTECH-Fiscal-Manager.vbs"
@@ -16,7 +16,7 @@ DefaultDirName={localappdata}\Programs\WDTECH Fiscal Manager
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 OutputDir=..\release
-OutputBaseFilename=WDTECH-Fiscal-Manager-Setup-1.0.0
+OutputBaseFilename=WDTECH-Fiscal-Manager-Setup-1.0.1
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -38,6 +38,7 @@ Source: "..\scripts\*"; DestDir: "{app}\scripts"; Flags: ignoreversion recursesu
 Source: "..\WDTECH-Fiscal-Manager.vbs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\node_modules\postgres\*"; DestDir: "{app}\node_modules\postgres"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\runtime\node.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\{#MyAppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\wdtech-icon-v2.ico"
