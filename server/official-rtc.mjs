@@ -151,7 +151,7 @@ export function createOfficialRtcClient({ fetchImpl = fetch, timeoutMs = 8000 } 
           if(isRates.adRem!==undefined && isRates.adRem!=="") item.aliquotasNominais.impostoSeletivo.adRem=Number(decimal(isRates.adRem,"IS ad rem"));
         }
       }
-      body={id,versao:"1.0.0",dhFatoGerador:data+"T12:00:00-03:00",uf,municipio:Number(municipio),itens:[item]};
+      body={id,versao:"1.0.0",dhFatoGerador:data+"T12:00:00-03:00",uf,municipio:Number(municipio),tpDoc:Number(documentType),itens:[item]};
       path=regular+"/observabilidade/regime-geral";
     }
     const out=await request(engine,path,{body});
