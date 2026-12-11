@@ -3,6 +3,7 @@ import { BookOpen, CheckCircle2, History, Lock, Play, RotateCcw, Scale, Search, 
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { OfficialRtcPanel } from "@/components/fiscal/official-rtc-panel";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -230,6 +231,7 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
                 </Alert>
               )}
 
+              <OfficialRtcPanel key={mit.produto.id} ncm={proposedNcm} cst={proposedCst} cClassTrib={proposedClassTrib} referenceDate={effectiveDate} initial={mit.officialRtc} />
               {/* Comparador em 3 Colunas */}
               <div className="overflow-x-auto rounded-md border">
                 <table className="w-full text-left text-xs">
