@@ -280,6 +280,24 @@ export type NcmVersionItem = {
   savedAt: string;
 };
 
+export type OfficialRtcInspection = {
+  status: string;
+  reason: string;
+  engine?: "regular" | "simples" | null;
+  simulatedData?: boolean;
+  referenceDate?: string;
+  ncmInfo?: { tributadoPeloImpostoSeletivo: boolean; temAliquotaAdValorem?: boolean; temAliquotaAdRem?: boolean; aliquotaAdValorem?: number; aliquotaAdRem?: number };
+  classification?: { codigo: string; descricao?: string; descricaoTratamentoTributario?: string; percentualReducaoCbs?: number; percentualReducaoIbsUf?: number; percentualReducaoIbsMun?: number } | null;
+  activities?: Array<{ codigo?: string; descricao?: string; disponivel?: boolean }> | null;
+};
+export type OfficialRtcOperation = {
+  referenceDate: string; documentType: "55" | "65"; ncm: string; cst: string; cClassTrib: string;
+  baseCalculo: string; uf?: string; municipio?: string; quantidade?: string; unidade?: string;
+  aliquotasNominais?: { cbs: string; ibsEstadual: string; ibsMunicipal: string; impostoSeletivo?: { adValorem?: string; adRem?: string } };
+  impostoSeletivo?: { cst: string; cClassTrib: string; baseCalculo: string; quantidade: string; unidade: string; impostoInformado: string };
+  cAtivSN?: string; pIBSSN?: string; pCBSSN?: string; valorImpostoSeletivo?: string;
+};
+export type OfficialRtcCalculation = { engine: string; status: string; items: unknown[]; total?: unknown; simulatedData?: boolean; reason?: string };
 export type MitAnalysisResult = {
   produto: {
     id: string;
@@ -350,6 +368,7 @@ export type MitAnalysisResult = {
     vigencia: string;
     situacaoValidacao: string;
   }>;
+  officialRtc?: OfficialRtcInspection | null;
   matchedProducts?: Array<{ id: string; descricao: string; ean: string; ncm: string; cest: string }>;
   contextoEmpresa?: {
     cnpj: string;
@@ -741,6 +760,9 @@ export const localApi = {
       segments: Record<string, string>;
       localCatalog: { count: number; act: string; importedAt: string; sha256: string } | null;
     }>(`/api/fiscal/cest/lookup?ncm=${encodeURIComponent(ncm)}`),
+  getOfficialRtcStatus: () => requestJson<Record<"regular" | "simples", { available: boolean; version?: unknown; error?: string }>>("/api/rtc/official/status"),
+  inspectOfficialRtc: (payload: Pick<OfficialRtcOperation, "ncm" | "cst" | "cClassTrib" | "referenceDate" | "documentType"> & { cAtivSN?: string; anexos?: string }) => requestJson<OfficialRtcInspection>("/api/rtc/official/inspect", { method: "POST", body: JSON.stringify(payload) }),
+  calculateOfficialRtc: (payload: OfficialRtcOperation) => requestJson<OfficialRtcCalculation>("/api/rtc/official/calculate", { method: "POST", body: JSON.stringify(payload) }),
   analyzeMit: (payload: { query?: string; product?: Record<string, unknown>; referenceDate?: string }) =>
     requestJson<MitAnalysisResult>("/api/mit/analyze", { method: "POST", body: JSON.stringify(payload) }),
   startMassAudit: (referenceDate?: string) => requestJson<{ id: string; status: string; companyId: string }>("/api/audit/jobs", { method: "POST", body: JSON.stringify({ referenceDate }) }),
