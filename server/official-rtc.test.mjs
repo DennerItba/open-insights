@@ -10,7 +10,7 @@ function fixture({valid=true, itemState="CALCULADO", activities=[{codigo:"01",di
    if(p.endsWith("/versao")) return json({versao:"test"});
    if(p.endsWith("/ncm-aplicavel"))return json({valido:valid,ncm:url.searchParams.get("ncm"),cClassTrib:url.searchParams.get("cClassTrib")});
    if(p.endsWith("/ncm"))return json({tributadoPeloImpostoSeletivo:true,temAliquotaAdValorem:true});
-   if(p.endsWith("/classificacoes-tributarias/cbs-ibs"))return json([{codigo:"000001",descricao:"Integral",tiposDfeClassificacao:[{tipo:55}],tipoReceitaBrutaSimplesNacional:1},{codigo:"200001",descricao:"Outro",tiposDfeClassificacao:[{tipo:65}],tipoReceitaBrutaSimplesNacional:1}]);
+   if(/\/classificacoes-tributarias\/cbs-ibs(?:\/\d{3})?$/.test(p))return json([{codigo:"000001",descricao:"Integral",tiposDfeClassificacao:[{tipo:55}],tipoReceitaBrutaSimplesNacional:1},{codigo:"200001",descricao:"Outro",tiposDfeClassificacao:[{tipo:65}],tipoReceitaBrutaSimplesNacional:1}]);
    if(p.includes("/class-trib/"))return json({codigo:p.split("/").pop(),tiposDfeClassificacao:[{tipo:55}]});
    if(p.endsWith("/atividades"))return json(activities);
    if(p.includes("/observabilidade/"))return json({objetos:[{estadoItem:itemState}],total:{}},simulate?{"x-warning-dados-simulados":"true"}:{});
