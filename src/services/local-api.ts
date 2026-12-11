@@ -877,6 +877,8 @@ export const localApi = {
     }),
   getCompanyProfile: () =>
     requestJson<{ available: boolean; profile: CompanyFiscalProfile | null }>("/api/company/profile"),
+  confirmCompanyFiscalRegime: (payload: { regime: string; validFrom: string; validTo: string }) =>
+    requestJson<{ ok: boolean; profile: CompanyFiscalProfile }>("/api/company/regime", { method: "POST", body: JSON.stringify(payload) }),
   syncCompanyProfile: () =>
     requestJson<{ ok: boolean; profile: CompanyFiscalProfile }>("/api/company/profile/sync", { method: "POST" }),
   searchCnae: (q: string, limit = 20) =>
@@ -1025,6 +1027,8 @@ export type CompanyFiscalProfile = {
   opcaoPeloSimples: boolean | null;
   opcaoPeloMei: boolean | null;
   regimeTributario: { codigo: string; descricao: string; origem: string };
+  fiscalContext?: { regime: string | null; source: string; confirmed: boolean; crt: string; cnpj: string };
+  regimeConfirmations?: { regime: string; validFrom: string; validTo: string }[];
   cnaePrincipal: CompanyCnaeItem | null;
   cnaesSecundarios: CompanyCnaeItem[];
   fonteCnpj: string | null;
