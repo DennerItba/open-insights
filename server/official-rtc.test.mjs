@@ -10,6 +10,7 @@ function fixture({valid=true, itemState="CALCULADO", activities=[{codigo:"01",di
    if(p.endsWith("/versao")) return json({versao:"test"});
    if(p.endsWith("/ncm-aplicavel"))return json({valido:valid,ncm:url.searchParams.get("ncm"),cClassTrib:url.searchParams.get("cClassTrib")});
    if(p.endsWith("/ncm"))return json({tributadoPeloImpostoSeletivo:true,temAliquotaAdValorem:true});
+   if(p.endsWith("/classificacoes-tributarias/cbs-ibs"))return json([{codigo:"000001",descricao:"Integral",tiposDfeClassificacao:[{tipo:55}],tipoReceitaBrutaSimplesNacional:1},{codigo:"200001",descricao:"Outro",tiposDfeClassificacao:[{tipo:65}],tipoReceitaBrutaSimplesNacional:1}]);
    if(p.includes("/class-trib/"))return json({codigo:p.split("/").pop(),tiposDfeClassificacao:[{tipo:55}]});
    if(p.endsWith("/atividades"))return json(activities);
    if(p.includes("/observabilidade/"))return json({objetos:[{estadoItem:itemState}],total:{}},simulate?{"x-warning-dados-simulados":"true"}:{});
@@ -58,4 +59,12 @@ test("RTC: indisponibilidade ou HTML jamais produz resultado fiscal",async()=>{
  const client=createOfficialRtcClient({fetchImpl:async()=>new Response("<html>",{headers:{"content-type":"text/html"}})});
  assert.equal((await client.status()).regular.available,false);
  await assert.rejects(client.inspect({...base,regime:"lucro_real"}),/JSON/);
+});
+
+test("RTC: search candidates filters document and NCM, without asserting tax applicability",async()=>{
+ const found=await fixture().client.candidates({...base,regime:"lucro_real"});
+ assert.deepEqual(found.items.map(x=>x.codigo),["000001"]);
+ assert.equal(found.items[0].cst,"000");
+ assert.equal(found.failed,0);
+ assert.equal((await fixture({valid:false}).client.candidates({...base,regime:"lucro_real"})).items.length,0);
 });
