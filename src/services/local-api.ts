@@ -846,6 +846,7 @@ export const localApi = {
       canCurrentUserExecute?: boolean;
       blockReasons?: string[];
     }>(`/api/proposals?status=${encodeURIComponent(status)}`),
+  getGradeImpact: (productId: string) => requestJson<{idGradeTrib:string;sharedProductsCount:number;sharedCompaniesCount:number;isHomogeneousNcm:boolean;scopeHash:string;sharedSample:Array<{id_prod:string;descricao:string;ncm:string}>}|null>("/api/ansg/grade-impact",{method:"POST",body:JSON.stringify({productId})}),
   createProposal: (payload: Record<string, unknown>) =>
     requestJson<FiscalProposal>("/api/proposals", { method: "POST", body: JSON.stringify(payload) }),
   approveProposal: (id: string) =>
