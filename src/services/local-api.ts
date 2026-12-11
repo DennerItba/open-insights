@@ -743,7 +743,7 @@ export const localApi = {
     }>(`/api/fiscal/cest/lookup?ncm=${encodeURIComponent(ncm)}`),
   analyzeMit: (payload: { query?: string; product?: Record<string, unknown>; referenceDate?: string }) =>
     requestJson<MitAnalysisResult>("/api/mit/analyze", { method: "POST", body: JSON.stringify(payload) }),
-  startMassAudit: () => requestJson<{ id: string; status: string; companyId: string }>("/api/audit/jobs", { method: "POST" }),
+  startMassAudit: (referenceDate?: string) => requestJson<{ id: string; status: string; companyId: string }>("/api/audit/jobs", { method: "POST", body: JSON.stringify({ referenceDate }) }),
   getMassAuditJob: (id: string, params: { filter?: string; q?: string; page?: number; pageSize?: number } = {}) => {
     const qs = new URLSearchParams();
     if (params.filter) qs.set("filter", params.filter);
