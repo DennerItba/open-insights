@@ -41,6 +41,7 @@ import { runSystemDiagnostics } from "./diagnostics.mjs";
 import { applyApprovedProposal, isErpWriteEnabled, revertExecution } from "./erp-writer.mjs";
 import { cancelImpactJob, getImpactJob, startImpactAnalysisJob } from "./impact-engine.mjs";
 import { analyzeProductWithMit } from "./mit.mjs";
+import { createOfficialRtcClient } from "./official-rtc.mjs";
 import { approveProposal, createProposal, listProposals, rejectProposal } from "./proposals.mjs";
 import {
   auditProductsWithLocalNcm,
@@ -260,6 +261,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
   const commit = getGitCommit();
   let healthAnsgCache = { checkedAt: 0, connected: false, companyRazaoSocial: "", companyCnpj: "" };
   const sessionManager = createSessionManager();
+  const officialRtc = createOfficialRtcClient();
   const tunnelManager = createTunnelManager({ port, dataDir });
 
   async function resolveRequestSession(req) {
@@ -886,6 +888,26 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         return sendJson(res, 200, { ok: true, count: imported.count, sha256: imported.sha256, act: imported.act });
       }
 
+      if (pathname === "/api/rtc/official/status" && method === "GET") {
+        return sendJson(res, 200, await officialRtc.status());
+      }
+      if (pathname === "/api/rtc/official/inspect" && method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          const profile = await getCompanyFiscalContext(await resolveSavedAnsgParams(dataDir), { dataDir, referenceDate: body.referenceDate });
+          const result = await officialRtc.inspect({ ...body, regime: profile.fiscalContext.regime });
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/calculate" && method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          const profile = await getCompanyFiscalContext(await resolveSavedAnsgParams(dataDir), { dataDir, referenceDate: body.referenceDate });
+          const result = await officialRtc.calculate({ ...body, regime: profile.fiscalContext.regime, crt: profile.crtAnsg });
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, 400, { error: err.message }); }
+      }
+
       if (pathname === "/api/mit/analyze" && method === "POST") {
         const body = await readJsonBody(req);
         const referenceDate =
@@ -980,6 +1002,12 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           referenceDate,
         });
 
+        let officialRtcResult = null;
+        if (/^\d{8}$/.test(String(product.ncm || "").replace(/\D/g, ""))) {
+          try {
+            officialRtcResult = await officialRtc.inspect({ ncm: String(product.ncm).replace(/\D/g,""), cst: product.cstIbsCbs, cClassTrib: product.cClassTrib, referenceDate, regime: companyProfile?.fiscalContext?.regime });
+          } catch (err) { officialRtcResult = { status: "fonte_indisponivel", reason: err.message }; }
+        }
         await appendAuditLog({
           category: "mit",
           action: "analise_fiscal",
@@ -988,6 +1016,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
         return sendJson(res, 200, {
           ...analysis,
+          officialRtc: officialRtcResult,
           matchedProducts: matchedProducts.map((p) => ({
             id: p.id,
             descricao: p.descricao,
