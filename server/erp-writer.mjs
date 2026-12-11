@@ -80,6 +80,19 @@ export async function applyApprovedProposal({
     );
   }
 
+  // A simulação deve respeitar as mesmas limitações do gravador ANSG real.
+  if (typeof executor.inspectGradeContext === "function") {
+    const unsupported = proposal.changes.find((c) => !["ncm", "cstIbsCbs", "cClassTrib"].includes(c.field));
+    if (unsupported) throw new Error(`Campo "${unsupported.field}" ainda não possui rotina de gravação ANSG autorizada.`);
+    if (proposal.changes.some((c) => c.field === "cstIbsCbs" || c.field === "cClassTrib")) {
+      const grade = await executor.inspectGradeContext(companyId, proposal.productId);
+      if (!grade?.activeLines?.length) throw new Error("Produto sem grade tributária ativa.");
+      if (grade.sharedProductsCount > 1 || grade.sharedCompaniesCount > 1) {
+        throw new Error("Grade compartilhada: revisar todos os produtos atingidos antes de autorizar alterações.");
+      }
+    }
+  }
+
   if (dryRun) {
     return {
       ok: true,
