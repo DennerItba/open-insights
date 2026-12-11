@@ -8,8 +8,16 @@ $git = (Get-Command git -ErrorAction Stop).Source
 $javaVersion = (& $java -version 2>&1 | Out-String)
 if ($javaVersion -notmatch 'version "(25|2[6-9]|[3-9][0-9])(\.|")') { throw 'Instale Java JDK 25 ou superior, conforme a RFB.' }
 function Invoke-Checked([string]$Exe,[string[]]$ArgsList) {
-    & $Exe @ArgsList
-    if ($LASTEXITCODE -ne 0) { throw "Falha na execução: $Exe (código $LASTEXITCODE)" }
+    $attempts = if ($Exe -match 'mvnw') { 3 } else { 1 }
+    for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+        & $Exe @ArgsList
+        if ($LASTEXITCODE -eq 0) { return }
+        if ($attempt -lt $attempts) {
+            Write-Warning "Falha temporária na execução ($attempt/$attempts). Tentando novamente em 12 segundos..."
+            Start-Sleep -Seconds 12
+        }
+    }
+    throw "Falha na execução após $attempts tentativa(s): $Exe (código $LASTEXITCODE)"
 }
 function Test-Rtc([string]$Url) {
     try { $r=Invoke-RestMethod -Uri $Url -TimeoutSec 3; return ($null -ne $r) } catch { return $false }
