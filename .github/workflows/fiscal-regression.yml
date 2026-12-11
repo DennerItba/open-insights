@@ -5,6 +5,11 @@ on:
       - feat/fiscal-pesquisa-oficial
     paths:
       - "server/**"
+      - "scripts/**"
+      - "installer/**"
+      - "src/components/fiscal/**"
+      - "src/services/**"
+      - "tsconfig.json"
       - "src/components/fiscal/views/**"
       - "package.json"
       - "package-lock.json"
@@ -22,6 +27,20 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: wdtech-ci-disposable
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      WDTECH_TEST_PG_PASSWORD: wdtech-ci-disposable
     steps:
       - name: Checkout
         uses: actions/checkout@v4
