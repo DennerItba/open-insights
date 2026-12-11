@@ -137,18 +137,20 @@ export function MultiplatformSettingsCard() {
           <div className="grid gap-4 lg:grid-cols-[1fr_220px]">
             <div className="space-y-3 text-xs">
               <div className="grid gap-2 sm:grid-cols-2">
-                <div className="rounded-md border p-2.5">
+                <div className="min-w-0 rounded-md border p-2.5">
                   <p className="flex items-center gap-1.5 text-muted-foreground">
-                    <Wifi className="size-3.5" /> Endereço na Rede Local (Wi-Fi)
+                    <Wifi className="size-3.5 shrink-0" /> Endereço na Rede Local (Wi-Fi)
                   </p>
-                  <div className="mt-1 flex items-center justify-between gap-2">
-                    <span className="truncate font-mono font-semibold">{lanUrl || "Não detectado"}</span>
+                  <div className="mt-1 flex min-w-0 items-center justify-between gap-2">
+                    <span className="min-w-0 flex-1 truncate font-mono font-semibold" title={lanUrl || ""}>
+                      {lanUrl || "Não detectado"}
+                    </span>
                     {lanUrl && (
                       <Button
                         type="button"
                         size="sm"
                         variant="ghost"
-                        className="h-7 px-2"
+                        className="h-7 shrink-0 px-2"
                         onClick={() => {
                           void navigator.clipboard.writeText(lanUrl);
                           toast.success("Endereço local copiado.");
@@ -160,12 +162,12 @@ export function MultiplatformSettingsCard() {
                   </div>
                 </div>
 
-                <div className="rounded-md border p-2.5">
+                <div className="min-w-0 rounded-md border p-2.5">
                   <p className="flex items-center gap-1.5 text-muted-foreground">
-                    <Globe className="size-3.5" /> Endereço Externo (Internet HTTPS)
+                    <Globe className="size-3.5 shrink-0" /> Endereço Externo (Internet HTTPS)
                   </p>
-                  <div className="mt-1 flex items-center justify-between gap-2">
-                    <span className="truncate font-mono font-semibold">
+                  <div className="mt-1 flex min-w-0 items-center justify-between gap-2">
+                    <span className="min-w-0 flex-1 truncate font-mono font-semibold" title={externalUrl || ""}>
                       {externalUrl || "Desativado"}
                     </span>
                     {externalUrl && (
@@ -173,7 +175,7 @@ export function MultiplatformSettingsCard() {
                         type="button"
                         size="sm"
                         variant="ghost"
-                        className="h-7 px-2"
+                        className="h-7 shrink-0 px-2"
                         onClick={() => {
                           void navigator.clipboard.writeText(externalUrl);
                           toast.success("Endereço HTTPS externo copiado.");

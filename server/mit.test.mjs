@@ -230,7 +230,7 @@ test("Auditoria em massa: progresso, cancelamento, métricas e isolamento estrit
 });
 
 test("Perfil Fiscal da Empresa (CNPJ/CNAE/Regime) integrado ao MIT", () => {
-  assert.equal(formatCnpj("13434511000163"), "13.434.511/0001-63");
+  assert.equal(formatCnpj("11222333000181"), "11.222.333/0001-81");
   assert.equal(formatCnae("4713004"), "4713-0/04");
   assert.equal(interpretCrt("1", true, false).codigo, "SIMPLES_NACIONAL");
   assert.equal(interpretCrt("3", false, false).codigo, "REGIME_NORMAL");
@@ -240,11 +240,11 @@ test("Perfil Fiscal da Empresa (CNPJ/CNAE/Regime) integrado ao MIT", () => {
     product: { id: "100", descricao: "PRODUTO SINTETICO", ean: "7896035102283", ncm: "01012100", cest: "" },
     ncmCatalog: syntheticCatalog,
     companyProfile: {
-      cnpj: "13434511000163",
-      cnpjFormatado: "13.434.511/0001-63",
+      cnpj: "11222333000181",
+      cnpjFormatado: "11.222.333/0001-81",
       razaoSocial: "EMPRESA SINTETICA LTDA",
-      uf: "MG",
-      municipio: "SANTA VITORIA",
+      uf: "SP",
+      municipio: "SAO PAULO",
       regimeTributario: { codigo: "SIMPLES_NACIONAL", descricao: "Simples Nacional (CRT 1)" },
       cnaePrincipal: { codigo: "4713004", codigoFormatado: "4713-0/04", descricaoOficialIbge: "LOJAS DE DEPARTAMENTOS" },
       cnaesSecundarios: [{ codigo: "4789099" }],
@@ -252,8 +252,8 @@ test("Perfil Fiscal da Empresa (CNPJ/CNAE/Regime) integrado ao MIT", () => {
   });
 
   assert.ok(analysis.contextoEmpresa);
-  assert.equal(analysis.contextoEmpresa.cnpj, "13.434.511/0001-63");
-  assert.equal(analysis.contextoEmpresa.uf, "MG");
+  assert.equal(analysis.contextoEmpresa.cnpj, "11.222.333/0001-81");
+  assert.equal(analysis.contextoEmpresa.uf, "SP");
   assert.equal(analysis.contextoEmpresa.cnaePrincipal.codigo, "4713-0/04");
   assert.equal(analysis.contextoEmpresa.cnaesSecundariosCount, 1);
   assert.equal(analysis.autorizaEscritaAnsg, false);

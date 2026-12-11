@@ -126,9 +126,9 @@ test("WritePolicy: bloqueio por padrão, exigência de administrador, Cluster ID
       host: "127.0.0.1",
       port: 5432,
       database: "ansg",
-      oid: "16398",
+      oid: "99901",
       clusterId: "7456123456789012345",
-      fingerprint: "127.0.0.1:5432/ansg:16398",
+      fingerprint: "127.0.0.1:5432/ansg:99901",
     };
 
     // Analista não pode ativar gravação
@@ -168,14 +168,14 @@ test("WritePolicy: bloqueio por padrão, exigência de administrador, Cluster ID
       dataDir: dir,
     });
     assert.equal(enabled.enabled, true);
-    assert.equal(enabled.authorizedFingerprint, "127.0.0.1:5432/ansg:16398");
+    assert.equal(enabled.authorizedFingerprint, "127.0.0.1:5432/ansg:99901");
     assert.equal(enabled.authorizedClusterId, "7456123456789012345");
     assert.ok(enabled.verifiedBackupPath?.endsWith("ansg-test.dump"));
 
     // Bloqueio restaura modo somente leitura
     const disabled = await disableWritePolicy({ dataDir: dir });
     assert.equal(disabled.enabled, false);
-    assert.equal(disabled.authorizedFingerprint, "127.0.0.1:5432/ansg:16398");
+    assert.equal(disabled.authorizedFingerprint, "127.0.0.1:5432/ansg:99901");
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
   }

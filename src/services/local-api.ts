@@ -202,12 +202,38 @@ export type AuditBatchResult = {
   }>;
 };
 
+function getConnectorBaseUrl(): string {
+  try {
+    const saved = window.localStorage.getItem("wdtech.connector.url");
+    if (saved && /^https?:\/\//i.test(saved.trim())) {
+      return saved.trim().replace(/\/+$/, "");
+    }
+  } catch {
+    // ignore
+  }
+  const envUrl = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.["VITE_CONNECTOR_URL"];
+  return envUrl ? envUrl.trim().replace(/\/+$/, "") : "";
+}
+
+function getConnectorToken(): string {
+  try {
+    return (window.localStorage.getItem("wdtech.connector.token") || "").trim();
+  } catch {
+    return "";
+  }
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const base = getConnectorBaseUrl();
+  const fullUrl = base && url.startsWith("/") ? `${base}${url}` : url;
+  const token = getConnectorToken();
+  const res = await fetch(fullUrl, {
     ...init,
+    credentials: "include",
     cache: "no-store",
     headers: {
       "content-type": "application/json",
+      ...(token ? { "x-wdtech-connector-token": token } : {}),
       ...(init?.headers ?? {}),
     },
   });
@@ -900,6 +926,19 @@ export const localApi = {
     requestJson<{ ok: boolean; tunnel: RemoteAccessStatus["tunnel"] }>("/api/remote-access/tunnel/stop", {
       method: "POST",
     }),
+  getConnectorIdentity: () =>
+    requestJson<{
+      installationId: string;
+      connectorLabel: string;
+      connectorTokenPreview: string;
+      allowedOrigins: string[];
+      createdAt: string;
+    }>("/api/connector/identity"),
+  rotateConnectorToken: () =>
+    requestJson<{ ok: boolean; installationId: string; connectorToken: string; connectorTokenPreview: string }>(
+      "/api/connector/rotate-token",
+      { method: "POST" },
+    ),
 };
 
 export type AuthUser = {

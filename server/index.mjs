@@ -15,7 +15,16 @@ import {
   testAnsgConnection,
 } from "./ansg.mjs";
 import { inspectAnsgFiscalCatalog } from "./ansg-catalog.mjs";
+import { inspectAnsgCompatibility } from "./ansg-compatibility.mjs";
 import { createAnsgTransactionalExecutor, getAnsgDatabaseIdentity } from "./ansg-writer.mjs";
+import {
+  ensureConnectorIdentity,
+  getPublicConnectorIdentity,
+  isAllowedCorsOrigin,
+  rotateConnectorToken,
+  updateConnectorSettings,
+  verifyConnectorToken,
+} from "./connector-identity.mjs";
 import {
   cancelMassAuditJob,
   getActiveMassAuditJob,
@@ -267,8 +276,28 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
     const directLocal = isDirectLocalhost(req);
     const viaTunnel = Boolean(req.headers["cf-connecting-ip"] || req.headers["x-forwarded-for"]);
     const remoteCfg = await loadRemoteAccessConfig(dataDir);
+    const connectorIdentity = await ensureConnectorIdentity(dataDir);
 
-    if (!directLocal && !viaTunnel) {
+    // Suporte a CORS seguro para frontend centralizado no Vercel ou origens autorizadas
+    const origin = req.headers.origin;
+    if (origin && isAllowedCorsOrigin(origin, connectorIdentity.allowedOrigins)) {
+      res.setHeader("access-control-allow-origin", origin);
+      res.setHeader("vary", "Origin");
+      res.setHeader("access-control-allow-credentials", "true");
+      res.setHeader("access-control-allow-headers", "content-type, x-wdtech-connector-token");
+      res.setHeader("access-control-allow-methods", "GET, POST, PATCH, OPTIONS");
+      if (method === "OPTIONS") {
+        res.writeHead(204);
+        return res.end();
+      }
+    }
+
+    const presentedConnectorToken = String(req.headers["x-wdtech-connector-token"] || "");
+    const hasValidConnectorToken = presentedConnectorToken
+      ? await verifyConnectorToken(presentedConnectorToken, dataDir)
+      : false;
+
+    if (!directLocal && !viaTunnel && !hasValidConnectorToken) {
       if (!remoteCfg.lanAccessEnabled || !isPrivateLanIp(req)) {
         return sendJson(res, 403, { error: "Acesso pela rede local não autorizado." });
       }
@@ -560,6 +589,41 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         return sendJson(res, 200, { ok: true, tunnel: st });
       }
 
+      if (pathname === "/api/connector/identity" && method === "GET") {
+        return sendJson(res, 200, await getPublicConnectorIdentity(dataDir));
+      }
+
+      if (pathname === "/api/connector/rotate-token" && method === "POST") {
+        const sess = await resolveRequestSession(req);
+        if (sess.role !== "administrador") {
+          return sendJson(res, 403, { error: "Apenas o perfil Administrador pode rotacionar o token do conector." });
+        }
+        const rotated = await rotateConnectorToken(dataDir);
+        await appendAuditLog({
+          category: "seguranca",
+          action: "rotacionar_token_conector",
+          actor: sess.operatorName,
+          message: `Token do conector local rotacionado (instalação ${rotated.installationId.slice(0, 8)}).`,
+        }, dataDir);
+        return sendJson(res, 200, { ok: true, ...rotated });
+      }
+
+      if (pathname === "/api/connector/settings" && method === "POST") {
+        const sess = await resolveRequestSession(req);
+        if (sess.role !== "administrador") {
+          return sendJson(res, 403, { error: "Apenas o perfil Administrador pode alterar o conector." });
+        }
+        const body = await readJsonBody(req);
+        const updated = await updateConnectorSettings(body, dataDir);
+        return sendJson(res, 200, { ok: true, connector: updated });
+      }
+
+      if (pathname === "/api/ansg/compatibility" && method === "GET") {
+        const params = await resolveSavedAnsgParams(dataDir);
+        const report = await inspectAnsgCompatibility(params);
+        return sendJson(res, 200, report);
+      }
+
       // === API ROUTES ===
       if (pathname === "/api/health" && method === "GET") {
         const version = await getAppVersion();
@@ -605,6 +669,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           slogan: "A tecnologia em suas mãos.",
           version,
           commit,
+          installationId: connectorIdentity.installationId,
+          connectorLabel: connectorIdentity.connectorLabel,
           ansgWriteEnabled: writeActive,
           erpWriteEnabled: writeActive,
           authorizedFingerprint: wp.authorizedFingerprint || null,
@@ -655,12 +721,18 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           sslMode: body.sslMode || "disable",
         };
         const result = await testAnsgConnection(params);
+        let compatibility = null;
+        try {
+          compatibility = await inspectAnsgCompatibility(params);
+        } catch {
+          // compatibilidade opcional em caso de erro de leitura de catálogo
+        }
         await appendAuditLog({
           category: "ansg",
           action: "testar_conexao",
           message: `Conexão somente leitura confirmada em ${params.host}:${params.port}/${result.database} (${result.companies.length} empresa(s)).`,
         }, dataDir);
-        return sendJson(res, 200, result);
+        return sendJson(res, 200, { ...result, compatibility });
       }
 
       if (pathname === "/api/config/save" && method === "POST") {

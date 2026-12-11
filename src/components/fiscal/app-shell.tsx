@@ -64,6 +64,13 @@ export function FiscalManagerApp() {
     }
   }, [dark]);
 
+  // Em nova instalação sem banco/empresa configurados, abre automaticamente a tela universal de Configurações
+  useEffect(() => {
+    if (!isAuthBlocked && healthQuery.data && !healthQuery.data.configured && activeId === "dashboard") {
+      setActiveId("configuracoes");
+    }
+  }, [isAuthBlocked, healthQuery.data, activeId]);
+
   const activeModule = FISCAL_MODULES.find((m) => m.id === activeId) ?? FISCAL_MODULES[0]!;
   const statusMeta = MODULE_STATUS_META[activeModule.status];
 
