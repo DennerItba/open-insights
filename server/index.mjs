@@ -899,6 +899,14 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           return sendJson(res, 200, result);
         } catch (err) { return sendJson(res, 400, { error: err.message }); }
       }
+      if (pathname === "/api/rtc/official/candidates" && method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          const profile = await getCompanyFiscalContext(await resolveSavedAnsgParams(dataDir), { dataDir, referenceDate: body.referenceDate });
+          const result = await officialRtc.candidates({ ...body, regime: profile.fiscalContext.regime });
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, 400, { error: err.message }); }
+      }
       if (pathname === "/api/rtc/official/calculate" && method === "POST") {
         const body = await readJsonBody(req);
         try {
