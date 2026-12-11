@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Bell, ChevronLeft, ChevronRight, Lock, LogOut, Menu, Moon, Sun, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { LoginScreen } from "@/components/fiscal/login-screen";
 import { FISCAL_MODULES, MODULE_STATUS_META, type ModuleId } from "@/components/fiscal/modules";
@@ -28,12 +28,73 @@ import { localApi } from "@/services/local-api";
 const THEME_KEY = "wdtech.fiscal.theme";
 const MODULE_IDS = FISCAL_MODULES.map((module) => module.id);
 const GROUPS = ["Principal", "Catálogos Fiscais", "Reforma e Normas", "Auditoria e Escrita", "Sistema"] as const;
+const FORM_PROTECTED_MODULES = new Set<ModuleId>([
+  "configuracoes",
+  "atualizacao-individual",
+  "simulacao-tributaria",
+  "legislacao",
+]);
 
 export function FiscalManagerApp() {
   const queryClient = useQueryClient();
-  const { activeId, navigate: setActiveId, goBack, canGoBack } = useFiscalNavigation(MODULE_IDS);
+  const { activeId, navigate: rawNavigate, goBack: rawGoBack, canGoBack } = useFiscalNavigation(MODULE_IDS);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const mainRef = useRef<HTMLElement | null>(null);
+
+  const hasOngoingOperation = useCallback(() => {
+    if (queryClient.isMutating() > 0) return true;
+    const el = mainRef.current;
+    if (!el) return false;
+    return Boolean(el.querySelector('[aria-busy="true"], button:disabled .animate-spin'));
+  }, [queryClient]);
+
+  const confirmLeaveIfNeeded = useCallback(() => {
+    if (hasOngoingOperation()) {
+      return window.confirm(
+        "Há uma operação fiscal em andamento nesta tela. Deseja realmente sair antes da conclusão?",
+      );
+    }
+    if (hasUnsavedChanges) {
+      return window.confirm(
+        "Existem alterações ainda não salvas neste formulário. Deseja sair desta tela e descartar as alterações?",
+      );
+    }
+    return true;
+  }, [hasOngoingOperation, hasUnsavedChanges]);
+
+  const setActiveId = useCallback(
+    (nextId: ModuleId) => {
+      if (nextId === activeId) return;
+      if (!confirmLeaveIfNeeded()) return;
+      setHasUnsavedChanges(false);
+      rawNavigate(nextId);
+    },
+    [activeId, confirmLeaveIfNeeded, rawNavigate],
+  );
+
+  const goBack = useCallback(() => {
+    if (!canGoBack) return;
+    if (!confirmLeaveIfNeeded()) return;
+    setHasUnsavedChanges(false);
+    rawGoBack();
+  }, [canGoBack, confirmLeaveIfNeeded, rawGoBack]);
+
+  useEffect(() => {
+    setHasUnsavedChanges(false);
+  }, [activeId]);
+
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (hasUnsavedChanges || hasOngoingOperation()) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [hasUnsavedChanges, hasOngoingOperation]);
   const [dark, setDark] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(THEME_KEY) === "dark";
@@ -361,7 +422,31 @@ export function FiscalManagerApp() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">{renderContent()}</main>
+        <main
+          ref={mainRef}
+          className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6"
+          onInput={(e) => {
+            if (!FORM_PROTECTED_MODULES.has(activeId)) return;
+            const target = e.target as HTMLElement | null;
+            if (!target) return;
+            const placeholder = (target.getAttribute("placeholder") || "").toLowerCase();
+            if (placeholder.includes("pesquis") || placeholder.includes("código interno") || placeholder.includes("digite código")) {
+              return;
+            }
+            setHasUnsavedChanges(true);
+          }}
+          onSubmit={() => setHasUnsavedChanges(false)}
+          onClick={(e) => {
+            const btn = (e.target as HTMLElement | null)?.closest("button");
+            if (!btn) return;
+            const txt = (btn.textContent || "").toLowerCase();
+            if (txt.includes("salvar") || txt.includes("cadastrar") || txt.includes("aplicar") || txt.includes("aprovar")) {
+              setHasUnsavedChanges(false);
+            }
+          }}
+        >
+          {renderContent()}
+        </main>
       </div>
     </div>
   );
