@@ -117,7 +117,8 @@ export async function verifyConnectorToken(presentedToken, dataDir = getDataDir(
 export function isAllowedCorsOrigin(origin, allowedOrigins = []) {
   if (!origin) return false;
   const clean = String(origin).trim().replace(/\/+$/, "");
-  if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(clean)) return true;
+  // Somente os portais oficiais; outras origens exigem autorização explícita da instalação.
+  if (["https://wdtechfiscal-five.vercel.app", "https://wdtech-fiscal.vercel.app"].includes(clean)) return true;
   if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(clean)) return true;
   return allowedOrigins.includes(clean);
 }
