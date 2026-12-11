@@ -23,6 +23,17 @@ function verifyPassword(password, storedHash) {
   return timingSafeEqual(actualBuf, expectedBuf);
 }
 
+export function validateStrongPassword(password) {
+  const pw = String(password || "");
+  if (pw.length < 8) {
+    throw new Error("A senha deve possuir no mínimo 8 caracteres.");
+  }
+  if (!/[A-Za-z]/.test(pw) || !/\d/.test(pw)) {
+    throw new Error("A senha deve conter pelo menos uma letra e um número.");
+  }
+  return pw;
+}
+
 async function atomicWriteJson(filePath, data) {
   await mkdir(join(filePath, ".."), { recursive: true, mode: 0o700 });
   const tmp = `${filePath}.${randomUUID()}.tmp`;
@@ -39,40 +50,85 @@ export function normalizeRole(role) {
   return VALID_ROLES.includes(r) ? r : "analista_fiscal";
 }
 
-export async function ensureAuthUsersStore(dataDir = getDataDir()) {
+export async function loadAuthUsersStore(dataDir = getDataDir()) {
   const filePath = join(dataDir, "auth-users.json");
   try {
     const parsed = JSON.parse(await readFile(filePath, "utf8"));
-    if (Array.isArray(parsed.users) && parsed.users.length > 0) {
+    if (Array.isArray(parsed.users)) {
       return parsed;
     }
   } catch {
-    // Primeiro provisionamento local
+    // Ainda não existe: nova instalação aguarda provisionamento seguro do administrador (sem senha fixa pública)
   }
+  return { schemaVersion: 1, users: [] };
+}
 
-  const now = new Date().toISOString();
-  const initialStore = {
-    schemaVersion: 1,
-    users: [
-      {
-        id: randomUUID(),
-        username: "admin",
-        displayName: "Administrador WDTECH",
-        role: "administrador",
-        active: true,
-        passwordHash: hashPassword("Wdtech@2026"),
-        mustChangePassword: true,
-        createdAt: now,
-        updatedAt: now,
-      },
-    ],
+export async function getAuthBootstrapStatus(dataDir = getDataDir()) {
+  const store = await loadAuthUsersStore(dataDir);
+  const activeAdmins = store.users.filter((u) => u.active && u.role === "administrador");
+  const needsBootstrap = activeAdmins.length === 0;
+  const hasPendingPasswordChange = activeAdmins.some((u) => Boolean(u.mustChangePassword));
+  return {
+    needsBootstrap,
+    hasPendingPasswordChange,
+    totalUsers: store.users.length,
   };
-  await atomicWriteJson(filePath, initialStore);
-  return initialStore;
+}
+
+export async function canAllowExternalAccess(dataDir = getDataDir()) {
+  const st = await getAuthBootstrapStatus(dataDir);
+  if (st.needsBootstrap) {
+    return {
+      allowed: false,
+      reason: "Conclua o provisionamento do Administrador no servidor local (127.0.0.1) antes de habilitar o acesso externo.",
+    };
+  }
+  if (st.hasPendingPasswordChange) {
+    return {
+      allowed: false,
+      reason: "Acesso externo bloqueado enquanto a senha padrão do Administrador estiver ativa. Altere a senha primeiro.",
+    };
+  }
+  return { allowed: true, reason: null };
+}
+
+export async function bootstrapAdminUser({ username, displayName, password }, dataDir = getDataDir()) {
+  const store = await loadAuthUsersStore(dataDir);
+  if (store.users.some((u) => u.active && u.role === "administrador")) {
+    throw new Error("O provisionamento inicial do Administrador já foi concluído.");
+  }
+  const uname = String(username || "admin").trim().toLowerCase();
+  if (!/^[a-z0-9._-]{3,32}$/.test(uname)) {
+    throw new Error("Nome de usuário inválido (use 3 a 32 caracteres: letras, números, ponto, traço ou sublinhado).");
+  }
+  validateStrongPassword(password);
+  const now = new Date().toISOString();
+  const adminUser = {
+    id: randomUUID(),
+    username: uname,
+    displayName: String(displayName || "Administrador WDTECH").trim().slice(0, 80),
+    role: "administrador",
+    active: true,
+    passwordHash: hashPassword(password),
+    mustChangePassword: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+  store.users.push(adminUser);
+  await atomicWriteJson(join(dataDir, "auth-users.json"), store);
+  return {
+    id: adminUser.id,
+    username: adminUser.username,
+    displayName: adminUser.displayName,
+    role: adminUser.role,
+    roleLabel: ROLE_PERMISSIONS[adminUser.role].label,
+    active: true,
+    mustChangePassword: false,
+  };
 }
 
 export async function listAuthUsers(dataDir = getDataDir()) {
-  const store = await ensureAuthUsersStore(dataDir);
+  const store = await loadAuthUsersStore(dataDir);
   return store.users.map((u) => ({
     id: u.id,
     username: u.username,
@@ -91,10 +147,8 @@ export async function createAuthUser({ username, displayName, password, role }, 
   if (!/^[a-z0-9._-]{3,32}$/.test(uname)) {
     throw new Error("Nome de usuário inválido (use 3 a 32 caracteres: letras, números, ponto, traço ou sublinhado).");
   }
-  if (String(password || "").length < 6) {
-    throw new Error("A senha deve possuir no mínimo 6 caracteres.");
-  }
-  const store = await ensureAuthUsersStore(dataDir);
+  validateStrongPassword(password);
+  const store = await loadAuthUsersStore(dataDir);
   if (store.users.some((u) => u.username === uname)) {
     throw new Error(`Já existe um usuário cadastrado com o login "${uname}".`);
   }
@@ -124,7 +178,7 @@ export async function createAuthUser({ username, displayName, password, role }, 
 }
 
 export async function updateAuthUser(userId, { displayName, role, active, newPassword }, dataDir = getDataDir()) {
-  const store = await ensureAuthUsersStore(dataDir);
+  const store = await loadAuthUsersStore(dataDir);
   const target = store.users.find((u) => u.id === userId);
   if (!target) throw new Error("Usuário não encontrado.");
 
@@ -152,9 +206,7 @@ export async function updateAuthUser(userId, { displayName, role, active, newPas
     target.active = active;
   }
   if (typeof newPassword === "string" && newPassword.length > 0) {
-    if (newPassword.length < 6) {
-      throw new Error("A nova senha deve possuir no mínimo 6 caracteres.");
-    }
+    validateStrongPassword(newPassword);
     target.passwordHash = hashPassword(newPassword);
     target.mustChangePassword = false;
   }
@@ -168,6 +220,31 @@ export async function updateAuthUser(userId, { displayName, role, active, newPas
     roleLabel: ROLE_PERMISSIONS[target.role]?.label || target.role,
     active: target.active,
     mustChangePassword: Boolean(target.mustChangePassword),
+  };
+}
+
+export async function changeOwnPassword({ userId, currentPassword, newPassword }, dataDir = getDataDir()) {
+  const store = await loadAuthUsersStore(dataDir);
+  const target = store.users.find((u) => u.id === userId);
+  if (!target || !target.active) throw new Error("Usuário não encontrado ou inativo.");
+  if (!verifyPassword(currentPassword, target.passwordHash)) {
+    throw new Error("Senha atual incorreta.");
+  }
+  if (String(currentPassword) === String(newPassword)) {
+    throw new Error("A nova senha deve ser diferente da senha atual.");
+  }
+  validateStrongPassword(newPassword);
+  target.passwordHash = hashPassword(newPassword);
+  target.mustChangePassword = false;
+  target.updatedAt = new Date().toISOString();
+  await atomicWriteJson(join(dataDir, "auth-users.json"), store);
+  return {
+    id: target.id,
+    username: target.username,
+    displayName: target.displayName,
+    role: target.role,
+    roleLabel: ROLE_PERMISSIONS[target.role]?.label || target.role,
+    mustChangePassword: false,
   };
 }
 
@@ -194,14 +271,8 @@ export function createSessionManager() {
     }
   }
 
-  async function login({ username, password, dataDir = getDataDir() }) {
+  function issueSessionForUser(user) {
     pruneExpired();
-    const uname = String(username || "").trim().toLowerCase();
-    const store = await ensureAuthUsersStore(dataDir);
-    const user = store.users.find((u) => u.username === uname);
-    if (!user || !user.active || !verifyPassword(password, user.passwordHash)) {
-      throw new Error("Usuário ou senha inválidos.");
-    }
     const token = randomBytes(32).toString("hex");
     const session = {
       token,
@@ -219,6 +290,17 @@ export function createSessionManager() {
     return session;
   }
 
+  async function login({ username, password, dataDir = getDataDir() }) {
+    pruneExpired();
+    const uname = String(username || "").trim().toLowerCase();
+    const store = await loadAuthUsersStore(dataDir);
+    const user = store.users.find((u) => u.username === uname);
+    if (!user || !user.active || !verifyPassword(password, user.passwordHash)) {
+      throw new Error("Usuário ou senha inválidos.");
+    }
+    return issueSessionForUser(user);
+  }
+
   function getSessionFromRequest(req) {
     pruneExpired();
     const cookies = parseCookies(req);
@@ -231,6 +313,14 @@ export function createSessionManager() {
       return null;
     }
     return sess;
+  }
+
+  function markPasswordChanged(userId) {
+    for (const sess of sessions.values()) {
+      if (sess.userId === userId) {
+        sess.mustChangePassword = false;
+      }
+    }
   }
 
   function logoutRequest(req) {
@@ -256,7 +346,9 @@ export function createSessionManager() {
 
   return {
     login,
+    issueSessionForUser,
     getSessionFromRequest,
+    markPasswordChanged,
     logoutRequest,
     buildSetCookieHeader,
     activeCount: () => {

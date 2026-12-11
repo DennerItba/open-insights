@@ -53,7 +53,16 @@ import {
   TAX_TREATMENTS,
   TRANSITION_SCHEDULE,
 } from "./reforma-tributaria.mjs";
-import { createAuthUser, createSessionManager, ensureAuthUsersStore, listAuthUsers, updateAuthUser } from "./auth.mjs";
+import {
+  bootstrapAdminUser,
+  canAllowExternalAccess,
+  changeOwnPassword,
+  createAuthUser,
+  createSessionManager,
+  getAuthBootstrapStatus,
+  listAuthUsers,
+  updateAuthUser,
+} from "./auth.mjs";
 import {
   checkWindowsAutoStart,
   configureWindowsAutoStart,
@@ -266,24 +275,47 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
     }
 
     const authSess = sessionManager.getSessionFromRequest(req);
+    const extCheck = await canAllowExternalAccess(dataDir);
     const isPublicApi =
       pathname === "/api/auth/me" ||
       pathname === "/api/auth/login" ||
+      pathname === "/api/auth/bootstrap" ||
       pathname === "/api/auth/logout" ||
       pathname === "/api/health";
+
+    // Impedir acesso externo enquanto a senha padrão estiver ativa ou antes do provisionamento do administrador
+    if (!directLocal && pathname.startsWith("/api/") && pathname !== "/api/auth/me" && pathname !== "/api/health" && !extCheck.allowed) {
+      return sendJson(res, 403, { error: extCheck.reason, externalAccessBlocked: true });
+    }
 
     // Exige sessão autenticada individual para qualquer requisição remota (rede local ou túnel HTTPS externo)
     if (pathname.startsWith("/api/") && !isPublicApi && !authSess && !directLocal) {
       return sendJson(res, 401, { error: "Autenticação obrigatória. Faça login com seu usuário e senha.", authRequired: true });
     }
 
+    // Se o usuário logado precisa trocar a senha padrão no primeiro acesso, bloqueia demais rotas da API
+    if (
+      authSess?.mustChangePassword &&
+      pathname.startsWith("/api/") &&
+      pathname !== "/api/auth/me" &&
+      pathname !== "/api/auth/change-password" &&
+      pathname !== "/api/auth/logout" &&
+      pathname !== "/api/health"
+    ) {
+      return sendJson(res, 403, { error: "Alteração obrigatória da senha padrão pendente no primeiro acesso.", mustChangePassword: true });
+    }
+
     try {
       // === AUTENTICAÇÃO INDIVIDUAL E ACESSO MULTIPLATAFORMA ===
       if (pathname === "/api/auth/me" && method === "GET") {
-        await ensureAuthUsersStore(dataDir);
+        const boot = await getAuthBootstrapStatus(dataDir);
         return sendJson(res, 200, {
           authenticated: Boolean(authSess),
           requireAuth: Boolean(remoteCfg.requireAuth || !directLocal),
+          needsBootstrap: boot.needsBootstrap,
+          hasPendingPasswordChange: boot.hasPendingPasswordChange,
+          externalAccessAllowed: extCheck.allowed,
+          externalAccessBlockedReason: extCheck.reason,
           isRemoteRequest: !directLocal,
           viaTunnel,
           user: authSess
@@ -298,6 +330,63 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
               }
             : null,
         });
+      }
+
+      if (pathname === "/api/auth/bootstrap" && method === "POST") {
+        if (!directLocal) {
+          return sendJson(res, 403, { error: "O provisionamento inicial do Administrador deve ser feito localmente no servidor (127.0.0.1)." });
+        }
+        const body = await readJsonBody(req);
+        const admin = await bootstrapAdminUser(body, dataDir);
+        const sess = sessionManager.issueSessionForUser(admin);
+        await appendAuditLog({
+          category: "autenticacao",
+          action: "provisionar_admin",
+          actor: admin.displayName,
+          message: `Administrador inicial "${admin.username}" provisionado com senha segura.`,
+        }, dataDir);
+        res.writeHead(201, {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "set-cookie": sessionManager.buildSetCookieHeader(sess.token, req),
+        });
+        return res.end(
+          JSON.stringify({
+            ok: true,
+            user: {
+              id: sess.userId,
+              username: sess.username,
+              displayName: sess.operatorName,
+              role: sess.role,
+              roleLabel: sess.roleLabel,
+              permissions: sess.permissions,
+              mustChangePassword: false,
+            },
+          }),
+        );
+      }
+
+      if (pathname === "/api/auth/change-password" && method === "POST") {
+        if (!authSess) {
+          return sendJson(res, 401, { error: "Faça login antes de alterar sua senha." });
+        }
+        const body = await readJsonBody(req);
+        const updated = await changeOwnPassword(
+          {
+            userId: authSess.userId,
+            currentPassword: body.currentPassword,
+            newPassword: body.newPassword,
+          },
+          dataDir,
+        );
+        sessionManager.markPasswordChanged(authSess.userId);
+        await appendAuditLog({
+          category: "autenticacao",
+          action: "alterar_propria_senha",
+          actor: updated.displayName,
+          message: `Usuário "${updated.username}" concluiu a alteração de senha segura.`,
+        }, dataDir);
+        return sendJson(res, 200, { ok: true, user: updated });
       }
 
       if (pathname === "/api/auth/login" && method === "POST") {
@@ -411,6 +500,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           cloudflaredAvailable: Boolean(cloudflaredPath),
           autoStart,
           activeSessions: sessionManager.activeCount(),
+          externalAccessAllowed: extCheck.allowed,
+          externalAccessBlockedReason: extCheck.reason,
         });
       }
 
@@ -438,6 +529,9 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const sess = await resolveRequestSession(req);
         if (sess.role !== "administrador") {
           return sendJson(res, 403, { error: "Apenas o perfil Administrador pode ativar o túnel HTTPS externo." });
+        }
+        if (!extCheck.allowed) {
+          return sendJson(res, 403, { error: extCheck.reason });
         }
         const st = await tunnelManager.start();
         await saveRemoteAccessConfig({ externalTunnelEnabled: true }, dataDir);
@@ -1644,11 +1738,16 @@ if (isDirect) {
     const net = getLocalNetworkUrls(port);
     console.log(`WDTECH Fiscal Manager ativo em ${net.localhostUrl}${net.primaryLanUrl ? ` e ${net.primaryLanUrl}` : ""}`);
     if (remoteCfg.externalTunnelEnabled) {
-      try {
-        const st = await server.tunnelManager.start();
-        if (st.publicUrl) console.log(`Túnel HTTPS externo ativo em ${st.publicUrl}`);
-      } catch {
-        // segue disponível localmente
+      const extAllowed = await canAllowExternalAccess();
+      if (extAllowed.allowed) {
+        try {
+          const st = await server.tunnelManager.start();
+          if (st.publicUrl) console.log(`Túnel HTTPS externo ativo em ${st.publicUrl}`);
+        } catch {
+          // segue disponível localmente
+        }
+      } else {
+        console.log(`Túnel HTTPS externo bloqueado por segurança: ${extAllowed.reason}`);
       }
     }
   });

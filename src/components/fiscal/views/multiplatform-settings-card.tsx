@@ -192,7 +192,13 @@ export function MultiplatformSettingsCard() {
                     <Power className="size-3.5" /> Encerrar túnel HTTPS externo
                   </Button>
                 ) : (
-                  <Button type="button" size="sm" disabled={tunnelBusy || !remote?.cloudflaredAvailable} onClick={() => void handleTunnel("start")}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={tunnelBusy || !remote?.cloudflaredAvailable || remote?.externalAccessAllowed === false}
+                    title={remote?.externalAccessBlockedReason || "Ativar túnel HTTPS gratuito"}
+                    onClick={() => void handleTunnel("start")}
+                  >
                     <Globe className="size-3.5" /> {tunnelBusy ? "Iniciando túnel HTTPS..." : "Ativar acesso externo HTTPS gratuito"}
                   </Button>
                 )}

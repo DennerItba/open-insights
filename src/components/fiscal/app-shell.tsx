@@ -41,7 +41,9 @@ export function FiscalManagerApp() {
   });
 
   const authMeQuery = useQuery({ queryKey: ["local", "auth-me"], queryFn: localApi.getAuthMe });
-  const isAuthBlocked = Boolean(authMeQuery.data?.requireAuth && !authMeQuery.data?.authenticated);
+  const needsBootstrap = Boolean(authMeQuery.data?.needsBootstrap);
+  const mustChangePassword = Boolean(authMeQuery.data?.authenticated && authMeQuery.data?.user?.mustChangePassword);
+  const isAuthBlocked = needsBootstrap || mustChangePassword || Boolean(authMeQuery.data?.requireAuth && !authMeQuery.data?.authenticated);
   const healthQuery = useQuery({ queryKey: ["local", "health"], queryFn: localApi.health, enabled: !isAuthBlocked });
   const notifsQuery = useQuery({
     queryKey: ["local", "notifications"],
@@ -109,7 +111,14 @@ export function FiscalManagerApp() {
   }
 
   if (isAuthBlocked) {
-    return <LoginScreen onLoggedIn={() => void queryClient.invalidateQueries()} />;
+    const screenMode = needsBootstrap ? "bootstrap" : mustChangePassword ? "change_password" : "login";
+    return (
+      <LoginScreen
+        mode={screenMode}
+        usernameHint={authMeQuery.data?.user?.username || "admin"}
+        onSuccess={() => void queryClient.invalidateQueries()}
+      />
+    );
   }
 
   return (

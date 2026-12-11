@@ -861,6 +861,16 @@ export const localApi = {
       method: "POST",
       body: JSON.stringify({ username, password }),
     }),
+  bootstrapAdmin: (payload: { username: string; displayName: string; password: string }) =>
+    requestJson<{ ok: boolean; user: AuthUser }>("/api/auth/bootstrap", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  changeOwnPassword: (currentPassword: string, newPassword: string) =>
+    requestJson<{ ok: boolean; user: AuthUser }>("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
   logout: () => requestJson<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
   listAuthUsers: () => requestJson<{ users: AuthUserSummary[] }>("/api/auth/users"),
   createAuthUser: (payload: { username: string; displayName: string; password: string; role: LocalSession["role"] }) =>
@@ -915,6 +925,10 @@ export type AuthUserSummary = {
 export type AuthMeResponse = {
   authenticated: boolean;
   requireAuth: boolean;
+  needsBootstrap?: boolean;
+  hasPendingPasswordChange?: boolean;
+  externalAccessAllowed?: boolean;
+  externalAccessBlockedReason?: string | null;
   isRemoteRequest: boolean;
   viaTunnel: boolean;
   user: AuthUser | null;
@@ -942,6 +956,8 @@ export type RemoteAccessStatus = {
   cloudflaredAvailable: boolean;
   autoStart: { supported: boolean; enabled: boolean };
   activeSessions: number;
+  externalAccessAllowed?: boolean;
+  externalAccessBlockedReason?: string | null;
 };
 
 export type CompanyCnaeItem = {
