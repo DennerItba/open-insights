@@ -12,7 +12,9 @@ npm run build
 npm start
 ```
 
-Ou utilize diretamente o inicializador gráfico `WDTECH-Fiscal-Manager.vbs` / instalador Windows `release\WDTECH-Fiscal-Manager-Setup.exe`.
+Ou utilize diretamente o inicializador gráfico `WDTECH-Fiscal-Manager.vbs` / instalador Windows `release\WDTECH-Fiscal-Manager-Setup-1.0.1.exe`.
+
+O instalador Windows oficial inclui o runtime Node.js 22.13.0 e as dependências do servidor; não exige Node.js previamente instalado no computador.
 
 ## Acervo fiscal: monitoramento e importação revisada
 
