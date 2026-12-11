@@ -1,3 +1,4 @@
+import { startRegistryHeartbeat } from "./connector-heartbeat.mjs";
 import { execSync } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import http from "node:http";
@@ -1795,6 +1796,13 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
   });
 
   server.tunnelManager = tunnelManager;
+  let stopRegistryHeartbeat = () => {};
+  try {
+    stopRegistryHeartbeat = startRegistryHeartbeat({ dataDir, getTunnelStatus: () => tunnelManager.getStatus() });
+  } catch {
+    console.warn("Registro central WDTECH não configurado corretamente; acesso local preservado.");
+  }
+  server.once("close", () => stopRegistryHeartbeat());
   return server;
 }
 
