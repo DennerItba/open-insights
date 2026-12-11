@@ -205,10 +205,9 @@ async function getNcmIndex(dataDir) {
   }
 }
 
-async function resolveEffectiveWriteState(dataDir) {
+async function resolveEffectiveWriteState(dataDir, sess) {
   const policy = await loadWritePolicy(dataDir);
   const latestBackup = await findLatestPgBackup(dataDir);
-  const sess = await loadSession(dataDir);
   let liveIdentity = null;
   try {
     const params = await resolveSavedAnsgParams(dataDir);
@@ -305,6 +304,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
     const authSess = sessionManager.getSessionFromRequest(req);
     const extCheck = await canAllowExternalAccess(dataDir);
+    const bootStatus = await getAuthBootstrapStatus(dataDir);
     const isPublicApi =
       pathname === "/api/auth/me" ||
       pathname === "/api/auth/login" ||
@@ -318,8 +318,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
     }
 
     // Exige sessão autenticada individual para qualquer requisição remota (rede local ou túnel HTTPS externo)
-    if (pathname.startsWith("/api/") && !isPublicApi && !authSess && !directLocal) {
-      return sendJson(res, 401, { error: "Autenticação obrigatória. Faça login com seu usuário e senha.", authRequired: true });
+    if (pathname.startsWith("/api/") && !isPublicApi && !authSess && (!directLocal || !bootStatus.needsBootstrap)) {
+      return sendJson(res, bootStatus.hasPendingPasswordChange ? 403 : 401, { error: "Autenticação obrigatória. Faça login com seu usuário e senha.", authRequired: true });
     }
 
     // Se o usuário logado precisa trocar a senha padrão no primeiro acesso, bloqueia demais rotas da API
@@ -685,10 +685,12 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/session" && method === "GET") {
-        return sendJson(res, 200, await loadSession(dataDir));
+        const sess = await resolveRequestSession(req);
+        return sendJson(res, 200, { operatorName: sess.operatorName, role: sess.role, roleLabel: sess.roleLabel, permissions: sess.permissions, ansgWritePolicy: "BLOQUEADO_PADRAO_ERP_WRITE_ENABLED_FALSE" });
       }
 
       if (pathname === "/api/session" && method === "POST") {
+        if (authSess || !bootStatus.needsBootstrap) return sendJson(res, 403, { error: "O perfil é definido pelo usuário autenticado; solicite alterações ao administrador." });
         const body = await readJsonBody(req);
         const next = await saveSession({ operatorName: body.operatorName, role: body.role }, dataDir);
         await appendAuditLog({
@@ -706,6 +708,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/ansg/test" && method === "POST") {
+        if (!(await resolveRequestSession(req)).permissions?.configureConnection) return sendJson(res, 403, { error: "Operação reservada ao administrador." });
         const body = await readJsonBody(req);
         let password = typeof body.password === "string" ? body.password : "";
         if (!password && body.useSavedPassword) {
@@ -736,6 +739,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/config/save" && method === "POST") {
+        if (!(await resolveRequestSession(req)).permissions?.configureConnection) return sendJson(res, 403, { error: "Operação reservada ao administrador." });
         healthAnsgCache = { checkedAt: 0, connected: false, companyRazaoSocial: "", companyCnpj: "" };
         const body = await readJsonBody(req);
         const saved = await saveConfig({
@@ -1361,7 +1365,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const cfg = await loadConfig(dataDir);
         const companyId = url.searchParams.get("companyId") || cfg.companyId || "local";
         const status = url.searchParams.get("status") || "todos";
-        const ws = await resolveEffectiveWriteState(dataDir);
+        const ws = await resolveEffectiveWriteState(dataDir, await resolveRequestSession(req));
         return sendJson(res, 200, {
           ...(await listProposals(companyId, { status }, dataDir)),
           erpWriteEnabled: ws.effectiveWriteEnabled,
@@ -1373,7 +1377,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       if (pathname === "/api/proposals" && method === "POST") {
         const body = await readJsonBody(req);
         const cfg = await loadConfig(dataDir);
-        const sess = await loadSession(dataDir);
+        const sess = await resolveRequestSession(req);
         if (!sess.permissions?.createProposal) {
           return sendJson(res, 403, { error: `Permissão negada: perfil "${sess.roleLabel}" não pode criar propostas fiscais.` });
         }
@@ -1390,8 +1394,9 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
       const propApproveMatch = pathname.match(/^\/api\/proposals\/([a-f0-9-]+)\/approve$/);
       if (propApproveMatch && method === "POST") {
+        if (!(await resolveRequestSession(req)).permissions?.approveProposal) return sendJson(res, 403, { error: "Permissão negada para aprovar proposta." });
         const cfg = await loadConfig(dataDir);
-        const sess = await loadSession(dataDir);
+        const sess = await resolveRequestSession(req);
         const companyId = cfg.companyId || "local";
         const approved = await approveProposal(companyId, propApproveMatch[1], { actor: sess.operatorName, role: sess.role }, dataDir);
         await appendAuditLog({
@@ -1405,9 +1410,10 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
       const propRejectMatch = pathname.match(/^\/api\/proposals\/([a-f0-9-]+)\/reject$/);
       if (propRejectMatch && method === "POST") {
+        if (!(await resolveRequestSession(req)).permissions?.approveProposal) return sendJson(res, 403, { error: "Permissão negada para rejeitar proposta." });
         const body = await readJsonBody(req);
         const cfg = await loadConfig(dataDir);
-        const sess = await loadSession(dataDir);
+        const sess = await resolveRequestSession(req);
         const companyId = cfg.companyId || "local";
         const rejected = await rejectProposal(companyId, propRejectMatch[1], { actor: sess.operatorName, reason: body.reason }, dataDir);
         return sendJson(res, 200, rejected);
@@ -1415,13 +1421,14 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
       const propExecMatch = pathname.match(/^\/api\/proposals\/([a-f0-9-]+)\/(simulate|apply)$/);
       if (propExecMatch && method === "POST") {
+        if (!authSess || !authSess.permissions?.executeUpdate) return sendJson(res, 403, { error: "Operação fiscal exige autenticação e permissão de execução." });
         const [, propId, action] = propExecMatch;
         const dryRun = action === "simulate";
         const cfg = await loadConfig(dataDir);
-        const sess = await loadSession(dataDir);
+        const sess = await resolveRequestSession(req);
         const companyId = cfg.companyId || "local";
 
-        const ws = await resolveEffectiveWriteState(dataDir);
+        const ws = await resolveEffectiveWriteState(dataDir, await resolveRequestSession(req));
         if (!dryRun && !ws.effectiveWriteEnabled) {
           return sendJson(res, 403, {
             error: `Gravação bloqueada pela política de segurança: ${ws.blockReasons.join(" ")}`,
@@ -1440,22 +1447,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
             authorizedClusterId: ws.policy.authorizedClusterId || "",
           });
         } catch {
-          if (!dryRun) {
-            return sendJson(res, 400, { error: "Conecte-se ao ANSG e confirme a identidade da base em Configurações antes de aplicar." });
-          }
-          executor = {
-            async readCurrentProduct(empId) {
-              const list = await listProposals(empId, {}, dataDir);
-              const prop = list.items.find((p) => p.id === propId);
-              if (!prop) return null;
-              const snap = {};
-              for (const c of prop.changes) snap[c.field] = c.beforeValue;
-              return snap;
-            },
-            async applyInTransaction() {
-              throw new Error("Conecte-se ao ANSG e ative a gravação fiscal em 19. Configurações.");
-            },
-          };
+          return sendJson(res, 400, { error: "Conecte-se ao ANSG real antes de simular ou aplicar a proposta. Nenhuma validação fictícia será executada." });
         }
 
         const result = await applyApprovedProposal({
@@ -1473,7 +1465,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
       if (pathname === "/api/backups" && method === "GET") {
         const cfg = await loadConfig(dataDir);
-        const ws = await resolveEffectiveWriteState(dataDir);
+        const ws = await resolveEffectiveWriteState(dataDir, await resolveRequestSession(req));
         const backups = await listBackups(cfg.companyId || undefined, dataDir);
         return sendJson(res, 200, {
           backups,
@@ -1517,11 +1509,12 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/write-policy" && method === "GET") {
-        const ws = await resolveEffectiveWriteState(dataDir);
+        const ws = await resolveEffectiveWriteState(dataDir, await resolveRequestSession(req));
         return sendJson(res, 200, ws);
       }
 
       if (pathname === "/api/write-policy/verify-backup" && method === "POST") {
+        if (!authSess || !(await resolveRequestSession(req)).permissions?.configureConnection) return sendJson(res, 403, { error: "Operação reservada ao administrador." });
         const body = await readJsonBody(req);
         const params = await resolveSavedAnsgParams(dataDir);
         const verified = await verifyOrCreatePgBackup(params, { forceNew: Boolean(body.forceNew), dataDir });
@@ -1534,7 +1527,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/write-policy/enable" && method === "POST") {
-        const sess = await loadSession(dataDir);
+        if (!authSess || !(await resolveRequestSession(req)).permissions?.configureConnection) return sendJson(res, 403, { error: "Operação reservada ao administrador." });
+        const sess = await resolveRequestSession(req);
         const params = await resolveSavedAnsgParams(dataDir);
         const identity = await getAnsgDatabaseIdentity(params);
         const updated = await enableWritePolicy({
@@ -1554,7 +1548,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/write-policy/disable" && method === "POST") {
-        const sess = await loadSession(dataDir);
+        if (!authSess || !(await resolveRequestSession(req)).permissions?.configureConnection) return sendJson(res, 403, { error: "Operação reservada ao administrador." });
+        const sess = await resolveRequestSession(req);
         const updated = await disableWritePolicy({ dataDir });
         await appendAuditLog({
           category: "seguranca",
@@ -1585,13 +1580,14 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
       const revMatch = pathname.match(/^\/api\/revert\/([a-f0-9-]+)\/(simulate|apply)$/);
       if (revMatch && method === "POST") {
+        if (!authSess || !authSess.permissions?.requestRevert) return sendJson(res, 403, { error: "Operação fiscal exige autenticação e permissão de execução." });
         const [, execId, action] = revMatch;
         const dryRun = action === "simulate";
         const cfg = await loadConfig(dataDir);
-        const sess = await loadSession(dataDir);
+        const sess = await resolveRequestSession(req);
         const companyId = cfg.companyId || "local";
         const params = await resolveSavedAnsgParams(dataDir);
-        const ws = await resolveEffectiveWriteState(dataDir);
+        const ws = await resolveEffectiveWriteState(dataDir, await resolveRequestSession(req));
         if (!dryRun && !ws.effectiveWriteEnabled) {
           return sendJson(res, 403, {
             error: `Reversão bloqueada pela política de segurança: ${ws.blockReasons.join(" ")}`,
@@ -1624,7 +1620,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const format = url.searchParams.get("format") || "csv";
         const [cfg, sess, tables, logs, lib, audit] = await Promise.all([
           loadConfig(dataDir),
-          loadSession(dataDir),
+          resolveRequestSession(req),
           getCentralTablesSummary(dataDir),
           readAuditLogs(200, dataDir),
           searchDigitalLibrary({}, dataDir),
