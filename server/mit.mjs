@@ -1,3 +1,5 @@
+import { selectiveTaxReview } from "./fiscal-regime.mjs";
+import { COMPANY_REGIMES } from "./reforma-tributaria.mjs";
 import { inspectFiscalCodes, NCM_OFFICIAL_URL, searchNcm } from "../src/services/fiscal-reference.ts";
 import { normalizeNcm } from "../src/services/fiscal-local-core.js";
 import { formatCest, getCestSegment, matchCestForNcm, normalizeCest } from "./cest.mjs";
@@ -301,6 +303,30 @@ export function analyzeProductWithMit({
     });
   }
 
+  const fiscalRegime = companyProfile?.fiscalContext?.regime;
+  const fiscalRegimeInfo = COMPANY_REGIMES[fiscalRegime];
+  const isReview = selectiveTaxReview(referenceDate, ncmRaw);
+  comparativo.push({
+    campo: "Regime da empresa / IBS e CBS",
+    atualAnsg: companyProfile?.regimeTributario?.descricao || "Não confirmado",
+    encontrado: fiscalRegimeInfo?.nome || "Confirmar regime e vigência em Configurações",
+    divergencia: fiscalRegimeInfo?.observacao || "Não assumir Lucro Real nem opção híbrida sem confirmação.",
+    fundamentoLegal: "LC 214/2025, art. 41; Res. CGSN 196/2026",
+    fonteOficial: "Planalto / Receita Federal",
+    vigencia: referenceDate,
+    situacaoValidacao: "revisao_especializada",
+  });
+  comparativo.push({
+    campo: "Imposto Seletivo (IS)",
+    atualAnsg: "Campos do IS ainda não mapeados para gravação",
+    encontrado: isReview.status === "fora_da_vigencia" ? "Não vigente" : isReview.status === "candidato_anexo_xvii" ? `NCM candidato: ${isReview.categoria}` : isReview.status === "ncm_pendente" ? "NCM pendente" : "NCM não listado no Anexo XVII",
+    divergencia: "Confirmar operação, exceções e sujeito passivo; não inferir alíquota nem incidência apenas pelo NCM.",
+    fundamentoLegal: isReview.fundamento,
+    fonteOficial: "Planalto / Senado Federal",
+    vigencia: referenceDate,
+    situacaoValidacao: "revisao_especializada",
+  });
+
   // 4. CST / CSOSN e IBS/CBS (cClassTrib)
   if (rtcCodes.rtc === "incompleto_ou_invalido" || rtcCodes.rtc === "prefixo_incompativel") {
     hasDivergence = true;
@@ -387,7 +413,7 @@ export function analyzeProductWithMit({
       : null,
     gtin: gtinInfo,
     cest: cestMatch,
-    ibsCbs: createIbsCbsEnvelope({ cstIbsCbs: cstIbsCbsRaw, cClassTrib: cClassTribRaw }),
+    ibsCbs: { ...createIbsCbsEnvelope({ cstIbsCbs: cstIbsCbsRaw, cClassTrib: cClassTribRaw }), impostoSeletivo: isReview },
     comparativo,
     evidencias,
     contextoEmpresa: companyProfile
@@ -396,7 +422,7 @@ export function analyzeProductWithMit({
           razaoSocial: companyProfile.razaoSocial || companyProfile.nomeFantasia || "",
           uf: companyProfile.uf || "",
           municipio: companyProfile.municipio || "",
-          regimeTributario: companyProfile.regimeTributario?.descricao || "",
+          regimeTributario: fiscalRegimeInfo?.nome || companyProfile.regimeTributario?.descricao || "",
           cnaePrincipal: companyProfile.cnaePrincipal
             ? {
                 codigo: companyProfile.cnaePrincipal.codigoFormatado || companyProfile.cnaePrincipal.codigo,

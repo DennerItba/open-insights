@@ -14,6 +14,10 @@ import { approveProposal, createProposal } from "./proposals.mjs";
 import { getDataDir, loadConfig } from "./store.mjs";
 
 async function resolveDisposablePgParams() {
+  // CI: banco postgres efêmero do runner, nunca ANSG de cliente.
+  if (process.env.CI === "true" && process.env.WDTECH_TEST_PG_PASSWORD) {
+    return {host:"127.0.0.1",port:5432,database:"postgres",user:"postgres",password:process.env.WDTECH_TEST_PG_PASSWORD,sslMode:"disable"};
+  }
   try {
     const dir = getDataDir();
     const cfg = await loadConfig(dir);
@@ -209,10 +213,25 @@ test("Gravador IBS/CBS em grade tributária (14 cenários obrigatórios em schem
     assert.equal(afterRevert.cstIbsCbs, "000");
     assert.equal(afterRevert.cClassTrib, "000002");
 
-    // 6. Grade compartilhada homogênea (produtos 30 e 31, ambos NCM 95030099) -> permite e registra sharedProductsCount = 2
+    // 6. Grade homogênea não autoriza alterações em outros produtos sem revisão.
+    assert.equal(await executor.readCurrentProduct("999", "30"), null);
+    await assert.rejects(executor.applyInTransaction({
+      companyId: "999", productId: "30",
+      changes: [{ field: "ncm", beforeValue: "95030099", afterValue: "39232190" }],
+    }), /Produto não vinculado/);
+    await assert.rejects(executor.applyInTransaction({
+      companyId: "1", productId: "30",
+      changes: [
+        { field: "cstIbsCbs", beforeValue: "000", afterValue: "200" },
+        { field: "cClassTrib", beforeValue: "000001", afterValue: "200003" },
+      ],
+    }), /autorização conjunta obrigatórias/);
+    assert.equal((await executor.readCurrentProduct("1", "31")).cClassTrib, "000001");
+    // Exercitar a autorização explícita do executor apenas no schema sintético.
     const homo = await executor.applyInTransaction({
       companyId: "1",
       productId: "30",
+      allowSharedGrade: true,
       changes: [
         { field: "cstIbsCbs", table: "public.fs_grade_trib_aliq", beforeValue: "000", afterValue: "200" },
         { field: "cClassTrib", table: "public.fs_grade_trib_aliq", beforeValue: "000001", afterValue: "200003" },

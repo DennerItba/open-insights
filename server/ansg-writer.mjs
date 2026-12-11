@@ -1,4 +1,5 @@
 import postgres from "postgres";
+import { createHash } from "node:crypto";
 import { normalizeNullableBigIntId, normalizePositiveBigIntId } from "./ids.mjs";
 
 const SAFE_SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
@@ -132,6 +133,15 @@ export function createAnsgTransactionalExecutor(
       LIMIT 20
     `;
 
+    const members = await tx`
+      SELECT com.id_emp::text AS id_emp, com.id_prod::text AS id_prod, COALESCE(TRIM(n.codigo),'') AS ncm
+      FROM ${tx(safeSchema)}.eq_prod_com com
+      JOIN ${tx(safeSchema)}.eq_prod p ON p.id_prod = com.id_prod
+      LEFT JOIN ${tx(safeSchema)}.tb_ncm n ON n.id_ncm = p.id_ncm
+      WHERE com.id_grade_trib = ${prodCom.id_grade_trib}
+      ORDER BY com.id_emp, com.id_prod, com.id_prod_com
+    `;
+    const scopeHash = createHash("sha256").update(JSON.stringify({idGradeTrib,members,lines:activeLines.map(l=>[l.id_grade_trib_aliq,l.id_cst_ibs_cbs,l.id_classtrib])})).digest("hex");
     const totalProdutos = Number(shareMeta?.total_produtos || 0);
     const totalEmpresas = Number(shareMeta?.total_empresas || 0);
     const distinctNcms = Number(shareMeta?.distinct_ncms || 0);
@@ -154,6 +164,7 @@ export function createAnsgTransactionalExecutor(
       distinctNcmsCount: distinctNcms,
       isHomogeneousNcm: distinctNcms <= 1,
       sharedSample,
+      scopeHash,
     };
   }
 
@@ -188,6 +199,7 @@ export function createAnsgTransactionalExecutor(
             LEFT JOIN ${tx(safeSchema)}.tb_ncm n ON n.id_ncm = p.id_ncm
             LEFT JOIN ${tx(safeSchema)}.tb_cest c ON c.id_cest = n.id_cest
             WHERE p.id_prod = ${prodId}
+              AND EXISTS (SELECT 1 FROM ${tx(safeSchema)}.eq_prod_com com WHERE com.id_prod = p.id_prod AND com.id_emp = ${empId})
             LIMIT 1
           `;
           if (!row) return null;
@@ -216,6 +228,7 @@ export function createAnsgTransactionalExecutor(
       changes = [],
       expectedRows = 1,
       allowSharedGrade = false,
+      authorizedGradeScope = null,
       revertGradeLines = null,
     }) {
       const empId = normalizePositiveBigIntId(companyId, "Identificador da empresa");
@@ -316,6 +329,9 @@ export function createAnsgTransactionalExecutor(
             return { affectedRows: totalAffectedRows, expectedAffectedRows, gradeAudit: { affectedLines } };
           }
 
+          const [membership] = await tx`SELECT id_prod_com FROM ${tx(safeSchema)}.eq_prod_com WHERE id_emp = ${empId} AND id_prod = ${prodId} FOR UPDATE`;
+          if (!membership) throw new Error("Produto não vinculado à empresa selecionada.");
+
           // 2. Separar campos de produto (ncm) e campos de grade tributária (cstIbsCbs / cClassTrib)
           const ncmChanges = changes.filter((c) => c.field === "ncm");
           const gradeChanges = changes.filter((c) => c.field === "cstIbsCbs" || c.field === "cClassTrib");
@@ -329,13 +345,19 @@ export function createAnsgTransactionalExecutor(
             const targetCode = String(ch.afterValue || "").replace(/\D/g, "");
             const [ncmRow] = await tx`
               SELECT id_ncm FROM ${tx(safeSchema)}.tb_ncm
-              WHERE codigo = ${targetCode}
-              ORDER BY CASE WHEN COALESCE(valida, 'SIM') <> 'NAO' THEN 0 ELSE 1 END, id_ncm ASC
+              WHERE codigo = ${targetCode} AND COALESCE(UPPER(valida), 'NAO') = 'SIM'
+              ORDER BY id_ncm ASC
               LIMIT 1
             `;
             if (!ncmRow) {
               throw new Error(`NCM ${targetCode} não encontrado na tabela tb_ncm.`);
             }
+            const [currentNcm] = await tx`
+              SELECT COALESCE(TRIM(n.codigo),'') AS codigo FROM ${tx(safeSchema)}.eq_prod p
+              LEFT JOIN ${tx(safeSchema)}.tb_ncm n ON n.id_ncm=p.id_ncm
+              WHERE p.id_prod=${prodId} FOR UPDATE OF p
+            `;
+            if (String(currentNcm?.codigo ?? "") !== String(ch.beforeValue ?? "").trim()) throw new Error("NCM alterado após aprovação; gere nova proposta.");
             const res = await tx`
               UPDATE ${tx(safeSchema)}.eq_prod
               SET id_ncm = ${ncmRow.id_ncm}
@@ -363,6 +385,15 @@ export function createAnsgTransactionalExecutor(
               throw new Error(
                 `Grade tributária ${grade.idGradeTrib} é compartilhada por ${grade.sharedCompaniesCount} empresas (${grade.sharedCompanies.join(", ")}). Gravação interrompida para preservar o isolamento entre empresas.`,
               );
+            }
+
+            if (authorizedGradeScope && (authorizedGradeScope !== grade.scopeHash || !grade.isHomogeneousNcm)) {
+              throw new Error("A composição ou os valores da grade mudaram após a revisão. Gere nova proposta.");
+            }
+            if (safeSchema === "public" && allowSharedGrade && !authorizedGradeScope) throw new Error("A autorização da grade precisa estar vinculada ao escopo revisado.");
+            // Mesmo NCM não comprova que os demais produtos tenham o mesmo tratamento fiscal.
+            if (grade.sharedProductsCount > 1 && grade.isHomogeneousNcm && !allowSharedGrade) {
+              throw new Error(`Grade tributária ${grade.idGradeTrib} compartilhada por ${grade.sharedProductsCount} produtos: revisão de impacto e autorização conjunta obrigatórias.`);
             }
 
             // Proteção de grade compartilhada por produtos heterogêneos (NCMs distintos)
@@ -430,6 +461,13 @@ export function createAnsgTransactionalExecutor(
               FOR UPDATE OF a
             `;
 
+            const liveGrade = await inspectGradeWithTx(tx, empId, prodId);
+            if (!liveGrade || liveGrade.scopeHash !== grade.scopeHash) throw new Error("Grade alterada durante a operação; transação cancelada.");
+            for (const change of gradeChanges) {
+              const field = change.field === "cstIbsCbs" ? "current_cst" : "current_classtrib";
+              const values = [...new Set(lockedLines.map(l=>String(l[field]||"").trim()).filter(Boolean))].join(",");
+              if (values !== String(change.beforeValue ?? "").trim()) throw new Error("Grade alterada após aprovação; gere nova proposta.");
+            }
             const affectedLines = [];
 
             for (const line of lockedLines) {

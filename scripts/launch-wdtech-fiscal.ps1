@@ -13,10 +13,16 @@ function Test-ServerReady {
   }
 }
 
+$rtcLauncher = Join-Path $PSScriptRoot 'start-bundled-rtc.ps1'
+$rtcJava = Join-Path $AppRoot 'rtc-bundle\java\bin\java.exe'
+if ((Test-Path $rtcLauncher) -and (Test-Path $rtcJava)) {
+  Start-Process powershell.exe -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"' + $rtcLauncher + '"')) -WindowStyle Hidden
+}
 if (-not (Test-ServerReady)) {
-  $nodeExe = (Get-Command node -ErrorAction Stop).Source
+  $nodeExe = Join-Path $AppRoot 'runtime\node.exe'
+  if (-not (Test-Path $nodeExe)) { $nodeExe = (Get-Command node -ErrorAction Stop).Source }
   Start-Process -FilePath $nodeExe `
-    -ArgumentList @('--experimental-strip-types', $ServerScript) `
+    -ArgumentList @('--experimental-strip-types', ('"' + $ServerScript + '"')) `
     -WorkingDirectory $AppRoot `
     -WindowStyle Hidden
 

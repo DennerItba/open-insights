@@ -4,6 +4,8 @@ import { join } from "node:path";
 import postgres from "postgres";
 
 import { getDataDir } from "./store.mjs";
+import { resolveFiscalRegime, validateFiscalConfirmation } from "./fiscal-regime.mjs";
+import { normalizePositiveBigIntId } from "./ids.mjs";
 
 export const BRASILAPI_CNPJ_URL = "https://brasilapi.com.br/api/cnpj/v1";
 export const IBGE_CNAE_SUBCLASSES_URL = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses";
@@ -42,14 +44,14 @@ async function atomicWriteJson(filePath, data) {
 
 export function interpretCrt(crt, opcaoSimples, opcaoMei) {
   const c = String(crt ?? "").trim();
-  if (opcaoMei === true) {
+  if (c === "4" || opcaoMei === true) {
     return {
       codigo: "MEI",
       descricao: "Microempreendedor Individual (MEI)",
       origem: "Receita Federal (CNPJ)",
     };
   }
-  if (c === "1" || opcaoSimples === true) {
+  if (c === "1" || (!c && opcaoSimples === true)) {
     return {
       codigo: "SIMPLES_NACIONAL",
       descricao: "Simples Nacional (CRT 1)",
@@ -97,7 +99,7 @@ export async function readAnsgCompanyBase(connParams) {
     idle_timeout: 5,
   });
 
-  const empId = Number(connParams.companyId || 1);
+  const empId = normalizePositiveBigIntId(connParams.companyId, "Identificador da empresa");
   try {
     return await sql.begin(async (tx) => {
       await tx`SET TRANSACTION READ ONLY`;
@@ -186,6 +188,46 @@ export async function loadSavedCompanyProfile(companyId, dataDir = getDataDir())
   } catch {
     return null;
   }
+}
+
+// Configuração mínima local, separada por CNPJ; nunca reutilizar confirmação de outra empresa.
+async function loadRegimeConfirmations(cnpj, dataDir) {
+  if (!/^\d{14}$/.test(cnpj)) return [];
+  try {
+    const rows = JSON.parse(await readFile(join(dataDir, `fiscal-regime-${cnpj}.json`), "utf8"));
+    return Array.isArray(rows) ? rows : [];
+  } catch { return []; }
+}
+
+export async function getCompanyFiscalContext(connParams, { dataDir = getDataDir(), referenceDate = new Date().toISOString().slice(0,10) } = {}) {
+  const base = await readAnsgCompanyBase(connParams);
+  const stored = await loadSavedCompanyProfile(base.companyId, dataDir);
+  const profile = stored?.cnpj === base.cnpj && stored?.crtAnsg === base.crtAnsg ? stored : null;
+  const confirmations = await loadRegimeConfirmations(base.cnpj, dataDir);
+  const confirmation = confirmations.findLast(c => c.validFrom <= referenceDate && referenceDate <= c.validTo && c.crt === base.crtAnsg);
+  return {
+    ...(profile || { companyId: base.companyId, cnpj: base.cnpj, cnpjFormatado: formatCnpj(base.cnpj),
+      razaoSocial: base.fantasia, nomeFantasia: base.fantasia, crtAnsg: base.crtAnsg, uf: "", municipio: "",
+      situacaoCadastral: "Não consultada", codigoMunicipioIbge: "", cnaePrincipal: null, cnaesSecundarios: [],
+      opcaoPeloSimples: null, opcaoPeloMei: null, fonteCnpj: null, fonteIbgeCnae: null, updatedAt: null, avisoSincronizacao: null,
+      regimeTributario: interpretCrt(base.crtAnsg, null, null) }),
+    fiscalContext: resolveFiscalRegime(base, confirmation, referenceDate),
+    regimeConfirmations: confirmations,
+  };
+}
+export async function confirmCompanyFiscalRegime(connParams, input, { dataDir = getDataDir(), actor } = {}) {
+  const base = await readAnsgCompanyBase(connParams);
+  const confirmation = validateFiscalConfirmation(base, input);
+  const old = await loadRegimeConfirmations(base.cnpj, dataDir);
+  // Não permitir períodos sobrepostos de regimes diferentes sem confirmação explícita da substituição.
+  const overlap = old.filter(c => c.crt === confirmation.crt && c.validFrom <= confirmation.validTo && confirmation.validFrom <= c.validTo);
+  if (overlap.some(c => c.validFrom !== confirmation.validFrom || c.validTo !== confirmation.validTo)) {
+    throw new Error("Período sobreposto: informe um período não conflitante ou o mesmo intervalo para corrigir a opção.");
+  }
+  const rows = old.filter(c => !(c.crt === confirmation.crt && c.validFrom === confirmation.validFrom && c.validTo === confirmation.validTo));
+  rows.push({ ...confirmation, actor: String(actor || ""), confirmedAt: new Date().toISOString() });
+  await atomicWriteJson(join(dataDir, `fiscal-regime-${base.cnpj}.json`), rows);
+  return getCompanyFiscalContext(connParams, { dataDir, referenceDate: confirmation.validFrom });
 }
 
 export async function syncCompanyFiscalProfile(connParams, { dataDir = getDataDir(), fetchImpl = fetch } = {}) {

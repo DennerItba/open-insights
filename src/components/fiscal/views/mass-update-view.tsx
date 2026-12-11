@@ -13,6 +13,8 @@ export function MassUpdateView() {
   const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState("todos");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [batchResults, setBatchResults] = useState<{ id: string; ok: boolean; message: string }[]>([]);
 
   const proposalsQuery = useQuery({
     queryKey: ["local", "proposals", statusFilter],
@@ -46,6 +48,21 @@ export function MassUpdateView() {
   const data = proposalsQuery.data;
   const canApplyNow = Boolean(data?.canCurrentUserExecute);
   const blockReasons = data?.blockReasons ?? [];
+  const approved = (data?.items || []).filter(p => p.status === "aprovada");
+  const batchIds = approved.filter(p => selected.includes(p.id)).map(p => p.id);
+  async function applyBatch() {
+    if (busyId || !canApplyNow || !batchIds.length || !window.confirm(`Aplicar ${batchIds.length} propostas aprovadas ao ANSG? Cada proposta será executada em sua própria transação.`)) return;
+    setBusyId("batch"); setBatchResults([]);
+    try {
+      for (const id of batchIds) {
+        try {
+          const res = await localApi.applyProposal(id);
+          setBatchResults(old => [...old, { id, ok: res.ok, message: res.message || (res.ok ? "Gravado e conferido" : "Não aplicado") }]);
+        } catch (err) { setBatchResults(old => [...old,{id,ok:false,message:err instanceof Error?err.message:"Falha de aplicação"}]); }
+      }
+      setSelected([]); await queryClient.invalidateQueries({queryKey:["local"]});
+    } finally { setBusyId(null); }
+  }
 
   return (
     <div className="space-y-6">
@@ -63,6 +80,14 @@ export function MassUpdateView() {
         </AlertDescription>
       </Alert>
 
+      <Card><CardHeader><CardTitle className="text-base">Aplicação real em lote</CardTitle><CardDescription>Selecione propostas aprovadas. Cada produto terá resultado individual; não há promessa de atomicidade do lote inteiro.</CardDescription></CardHeader><CardContent className="space-y-3">
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={!!busyId||!approved.length} onClick={()=>setSelected(approved.map(p=>p.id))}>Selecionar todas as aprovadas exibidas</Button>
+          <Button disabled={!!busyId||!canApplyNow||!batchIds.length} onClick={()=>void applyBatch()}>{busyId==="batch"?"Gravando lote...":`Aplicar ${batchIds.length} propostas selecionadas`}</Button>
+        </div>
+        {approved.map(p=><label key={p.id} className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={!!busyId} checked={selected.includes(p.id)} onChange={e=>setSelected(old=>e.target.checked?[...old,p.id]:old.filter(id=>id!==p.id))}/>Produto {p.productId} · {p.id.slice(0,8)}</label>)}
+        {batchResults.map(res=><p key={res.id} className={res.ok?"text-sm":"text-sm text-destructive"}>{res.id.slice(0,8)} · {res.ok?"OK":"Erro"}: {res.message}</p>)}
+      </CardContent></Card>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {[
           { label: "Total de propostas", value: data?.total ?? 0 },
@@ -136,23 +161,23 @@ export function MassUpdateView() {
                         <div className="flex justify-end gap-1">
                           {p.status === "aguardando_aprovacao" && (
                             <>
-                              <Button size="sm" variant="outline" disabled={busyId === p.id} onClick={() => void handleAction(p.id, "approve")}>
+                              <Button size="sm" variant="outline" disabled={Boolean(busyId)} onClick={() => void handleAction(p.id, "approve")}>
                                 <CheckCircle2 className="size-3.5" /> Aprovar
                               </Button>
-                              <Button size="sm" variant="ghost" disabled={busyId === p.id} onClick={() => void handleAction(p.id, "reject")}>
+                              <Button size="sm" variant="ghost" disabled={Boolean(busyId)} onClick={() => void handleAction(p.id, "reject")}>
                                 <XCircle className="size-3.5" /> Rejeitar
                               </Button>
                             </>
                           )}
                           {p.status === "aprovada" && (
                             <>
-                              <Button size="sm" variant="outline" disabled={busyId === p.id} onClick={() => void handleAction(p.id, "simulate")}>
+                              <Button size="sm" variant="outline" disabled={Boolean(busyId)} onClick={() => void handleAction(p.id, "simulate")}>
                                 <Play className="size-3.5" /> Simular
                               </Button>
                               <Button
                                 size="sm"
                                 variant="destructive"
-                                disabled={!canApplyNow || busyId === p.id}
+                                disabled={!canApplyNow || Boolean(busyId)}
                                 title={!canApplyNow ? blockReasons.join(" ") || "Gravação bloqueada" : "Aplicar alteração aprovada no ANSG"}
                                 onClick={() => void handleAction(p.id, "apply")}
                               >

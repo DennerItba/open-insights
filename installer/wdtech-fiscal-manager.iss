@@ -39,6 +39,10 @@ Source: "..\WDTECH-Fiscal-Manager.vbs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\node_modules\postgres\*"; DestDir: "{app}\node_modules\postgres"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+Source: "..\rtc-bundle\*"; DestDir: "{app}\rtc-bundle"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\{#MyAppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\wdtech-icon-v2.ico"
 Name: "{group}\Encerrar {#MyAppName}"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\scripts\stop-wdtech-fiscal.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\wdtech-icon-v2.ico"

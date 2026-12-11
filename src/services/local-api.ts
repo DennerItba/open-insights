@@ -280,6 +280,24 @@ export type NcmVersionItem = {
   savedAt: string;
 };
 
+export type OfficialRtcInspection = {
+  status: string;
+  reason: string;
+  engine?: "regular" | "simples" | null;
+  simulatedData?: boolean;
+  referenceDate?: string;
+  ncmInfo?: { tributadoPeloImpostoSeletivo: boolean; temAliquotaAdValorem?: boolean; temAliquotaAdRem?: boolean; aliquotaAdValorem?: number; aliquotaAdRem?: number };
+  classification?: { codigo: string; descricao?: string; descricaoTratamentoTributario?: string; percentualReducaoCbs?: number; percentualReducaoIbsUf?: number; percentualReducaoIbsMun?: number } | null;
+  activities?: Array<{ codigo?: string; descricao?: string; disponivel?: boolean }> | null;
+};
+export type OfficialRtcOperation = {
+  referenceDate: string; documentType: "55" | "65"; ncm: string; cst: string; cClassTrib: string;
+  baseCalculo: string; uf?: string; municipio?: string; quantidade?: string; unidade?: string;
+  aliquotasNominais?: { cbs: string; ibsEstadual: string; ibsMunicipal: string; impostoSeletivo?: { adValorem?: string; adRem?: string } };
+  impostoSeletivo?: { cst: string; cClassTrib: string; baseCalculo: string; quantidade: string; unidade: string; impostoInformado: string };
+  cAtivSN?: string; pIBSSN?: string; pCBSSN?: string; valorImpostoSeletivo?: string;
+};
+export type OfficialRtcCalculation = { engine: string; status: string; items: unknown[]; total?: unknown; simulatedData?: boolean; reason?: string };
 export type MitAnalysisResult = {
   produto: {
     id: string;
@@ -350,6 +368,7 @@ export type MitAnalysisResult = {
     vigencia: string;
     situacaoValidacao: string;
   }>;
+  officialRtc?: OfficialRtcInspection | null;
   matchedProducts?: Array<{ id: string; descricao: string; ean: string; ncm: string; cest: string }>;
   contextoEmpresa?: {
     cnpj: string;
@@ -741,9 +760,14 @@ export const localApi = {
       segments: Record<string, string>;
       localCatalog: { count: number; act: string; importedAt: string; sha256: string } | null;
     }>(`/api/fiscal/cest/lookup?ncm=${encodeURIComponent(ncm)}`),
+  getOfficialRtcStatus: () => requestJson<Record<"regular" | "simples", { available: boolean; version?: unknown; error?: string }>>("/api/rtc/official/status"),
+  inspectOfficialRtc: (payload: Pick<OfficialRtcOperation, "ncm" | "cst" | "cClassTrib" | "referenceDate" | "documentType"> & { cAtivSN?: string; anexos?: string }) => requestJson<OfficialRtcInspection>("/api/rtc/official/inspect", { method: "POST", body: JSON.stringify(payload) }),
+  getOfficialRtcCandidates: (payload: { ncm: string; referenceDate: string; documentType: "55" | "65"; cst?: string; query?: string }) =>
+    requestJson<{ items: Array<{codigo:string;cst:string;descricao?:string;descricaoTratamentoTributario?:string}>; truncated:boolean; failed:number; reason:string }>("/api/rtc/official/candidates", { method: "POST", body: JSON.stringify(payload) }),
+  calculateOfficialRtc: (payload: OfficialRtcOperation) => requestJson<OfficialRtcCalculation>("/api/rtc/official/calculate", { method: "POST", body: JSON.stringify(payload) }),
   analyzeMit: (payload: { query?: string; product?: Record<string, unknown>; referenceDate?: string }) =>
     requestJson<MitAnalysisResult>("/api/mit/analyze", { method: "POST", body: JSON.stringify(payload) }),
-  startMassAudit: () => requestJson<{ id: string; status: string; companyId: string }>("/api/audit/jobs", { method: "POST" }),
+  startMassAudit: (referenceDate?: string) => requestJson<{ id: string; status: string; companyId: string }>("/api/audit/jobs", { method: "POST", body: JSON.stringify({ referenceDate }) }),
   getMassAuditJob: (id: string, params: { filter?: string; q?: string; page?: number; pageSize?: number } = {}) => {
     const qs = new URLSearchParams();
     if (params.filter) qs.set("filter", params.filter);
@@ -822,6 +846,7 @@ export const localApi = {
       canCurrentUserExecute?: boolean;
       blockReasons?: string[];
     }>(`/api/proposals?status=${encodeURIComponent(status)}`),
+  getGradeImpact: (productId: string) => requestJson<{idGradeTrib:string;sharedProductsCount:number;sharedCompaniesCount:number;isHomogeneousNcm:boolean;scopeHash:string;sharedSample:Array<{id_prod:string;descricao:string;ncm:string}>}|null>("/api/ansg/grade-impact",{method:"POST",body:JSON.stringify({productId})}),
   createProposal: (payload: Record<string, unknown>) =>
     requestJson<FiscalProposal>("/api/proposals", { method: "POST", body: JSON.stringify(payload) }),
   approveProposal: (id: string) =>
@@ -877,6 +902,8 @@ export const localApi = {
     }),
   getCompanyProfile: () =>
     requestJson<{ available: boolean; profile: CompanyFiscalProfile | null }>("/api/company/profile"),
+  confirmCompanyFiscalRegime: (payload: { regime: string; validFrom: string; validTo: string }) =>
+    requestJson<{ ok: boolean; profile: CompanyFiscalProfile }>("/api/company/regime", { method: "POST", body: JSON.stringify(payload) }),
   syncCompanyProfile: () =>
     requestJson<{ ok: boolean; profile: CompanyFiscalProfile }>("/api/company/profile/sync", { method: "POST" }),
   searchCnae: (q: string, limit = 20) =>
@@ -1025,6 +1052,8 @@ export type CompanyFiscalProfile = {
   opcaoPeloSimples: boolean | null;
   opcaoPeloMei: boolean | null;
   regimeTributario: { codigo: string; descricao: string; origem: string };
+  fiscalContext?: { regime: string | null; source: string; confirmed: boolean; crt: string; cnpj: string };
+  regimeConfirmations?: { regime: string; validFrom: string; validTo: string }[];
   cnaePrincipal: CompanyCnaeItem | null;
   cnaesSecundarios: CompanyCnaeItem[];
   fonteCnpj: string | null;

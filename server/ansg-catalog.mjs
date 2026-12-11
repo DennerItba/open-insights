@@ -13,6 +13,7 @@ const FISCAL_DOMAIN_MATCHERS = [
   { domain: "CBS", patterns: [/cbs/i] },
   { domain: "CST_IBS_CBS", patterns: [/cst_ibs|ibs_cbs/i] },
   { domain: "CCLASSTRIB", patterns: [/classtrib/i] },
+  { domain: "IMPOSTO_SELETIVO", patterns: [/imposto_seletivo|seletivo|(?:^|_)cst_is(?:_|$)|(?:^|_)classtrib_is(?:_|$)|(?:^|_)(?:aliq|p|v|id)_is(?:_|$)|^tb_is$/i] },
   { domain: "REDUCOES_BENEFICIOS", patterns: [/red_ibs|red_cbs|reduc|benef|diferim|cbenef/i] },
 ];
 
@@ -40,8 +41,8 @@ export async function inspectAnsgFiscalCatalog(connParams) {
         FROM information_schema.columns
         WHERE table_schema = 'public'
           AND (
-            table_name ~* '(prod|ncm|cest|grade|trib|cst|classtrib|ibs|cbs|icms|pis|cofins|emp)'
-            OR column_name ~* '(ncm|cest|ean|gtin|icms|cst|csosn|pis|cofins|ibs|cbs|classtrib|red_|benef)'
+            table_name ~* '(prod|ncm|cest|grade|trib|cst|classtrib|ibs|cbs|icms|pis|cofins|emp|seletivo|(^|_)is(_|$))'
+            OR column_name ~* '(ncm|cest|ean|gtin|icms|cst|csosn|pis|cofins|ibs|cbs|classtrib|red_|benef|seletivo|(^|_)is(_|$))'
           )
         ORDER BY table_name, ordinal_position
         LIMIT 800
@@ -51,7 +52,7 @@ export async function inspectAnsgFiscalCatalog(connParams) {
         SELECT event_object_table AS table_name, trigger_name, event_manipulation, action_timing
         FROM information_schema.triggers
         WHERE trigger_schema = 'public'
-          AND event_object_table ~* '(prod|ncm|cest|grade|trib|ibs|cbs|emp)'
+          AND event_object_table ~* '(prod|ncm|cest|grade|trib|ibs|cbs|emp|seletivo|(^|_)is(_|$))'
         ORDER BY event_object_table, trigger_name
         LIMIT 200
       `;

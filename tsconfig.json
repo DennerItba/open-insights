@@ -4,6 +4,7 @@
     "src/components/fiscal/app-shell.tsx",
     "src/components/fiscal/modules.ts",
     "src/components/fiscal/reference-workspace.tsx",
+    "src/components/fiscal/official-rtc-panel.tsx",
     "src/components/fiscal/views/**/*.tsx",
     "src/components/ui/**/*.tsx",
     "src/lib/utils.ts",

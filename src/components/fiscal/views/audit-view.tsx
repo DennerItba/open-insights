@@ -15,6 +15,7 @@ export function AuditView({ onOpenSettings }: { onOpenSettings: () => void }) {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [starting, setStarting] = useState(false);
+  const [referenceDate, setReferenceDate] = useState(() => new Date().toISOString().slice(0, 10));
 
   const healthQuery = useQuery({ queryKey: ["local", "health"], queryFn: localApi.health });
 
@@ -44,7 +45,7 @@ export function AuditView({ onOpenSettings }: { onOpenSettings: () => void }) {
     if (starting || isRunning) return;
     setStarting(true);
     try {
-      const started = await localApi.startMassAudit();
+      const started = await localApi.startMassAudit(referenceDate);
       setActiveJobId(started.id);
       setPage(1);
       toast.info("Auditoria em massa iniciada em segundo plano (somente leitura no ANSG).");
@@ -102,9 +103,10 @@ export function AuditView({ onOpenSettings }: { onOpenSettings: () => void }) {
                   Analisa todos os produtos ativos da empresa selecionada em lotes assíncronos sem travar a interface, com barra de progresso, cancelamento e persistência isolada por empresa.
                 </CardDescription>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="text-xs">Data das regras fiscais<input type="date" value={referenceDate} disabled={Boolean(isRunning)} onChange={e => setReferenceDate(e.target.value)} className="mt-1 block rounded-md border bg-background p-2" /></label>
                 {!isRunning ? (
-                  <Button type="button" onClick={() => void handleStart()} disabled={starting}>
+                  <Button type="button" onClick={() => void handleStart()} disabled={starting || !referenceDate}>
                     <Play className="size-4" />
                     {starting ? "Iniciando..." : "Iniciar auditoria completa"}
                   </Button>

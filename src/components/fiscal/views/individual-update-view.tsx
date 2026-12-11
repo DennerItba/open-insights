@@ -3,6 +3,7 @@ import { BookOpen, CheckCircle2, History, Lock, Play, RotateCcw, Scale, Search, 
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { OfficialRtcPanel } from "@/components/fiscal/official-rtc-panel";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -82,12 +83,23 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
       changes.push({ field: "cstIbsCbs", table: "public.fs_grade_trib_aliq", beforeValue: mit.produto.cstIbsCbsAtual, afterValue: proposedCst.trim() });
       changes.push({ field: "cClassTrib", table: "public.fs_grade_trib_aliq", beforeValue: mit.produto.cClassTribAtual, afterValue: proposedClassTrib.trim() });
     }
-    if (!changes.length) {
+    if (!changes.some(c=>c.beforeValue.trim()!==c.afterValue.trim())) {
       toast.warning("Selecione ao menos um campo divergente com valor proposto.");
       return;
     }
     setBusy(true);
     try {
+      let authorizedGradeScope: string | undefined;
+      if (selectedFields["ibscbs"]) {
+        const impact = await localApi.getGradeImpact(mit.produto.id);
+        if (!impact) throw new Error("Produto sem grade tributária.");
+        if (impact.sharedProductsCount>1) {
+          const sample=impact.sharedSample.map(p=>p.id_prod+" · "+p.descricao+" · "+p.ncm).join("\n");
+          if (!impact.isHomogeneousNcm || impact.sharedCompaniesCount>1) throw new Error("Grade compartilhada com regras diferentes; separe as grades no Nereus.");
+          if (!window.confirm("Grade "+impact.idGradeTrib+" afeta "+impact.sharedProductsCount+" produtos. Confirme que todos possuem a mesma regra tributária nesta operação.\n"+sample+"\nAplicar a regra à grade inteira?")) return;
+          authorizedGradeScope=impact.scopeHash;
+        }
+      }
       const created = await localApi.createProposal({
         productId: mit.produto.id,
         productDescription: mit.produto.descricao || mit.ncmOficial?.description || "Produto",
@@ -95,7 +107,8 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
         changes,
         legalBasis,
         effectiveDate,
-        multipleMatches: mit.cest.multipleMatches,
+        multipleMatches: Boolean(selectedFields["cest"] && mit.cest.multipleMatches),
+        ...(authorizedGradeScope ? {authorizedGradeScope} : {}),
       });
       setActiveProposal(created);
       await queryClient.invalidateQueries({ queryKey: ["local"] });
@@ -230,6 +243,7 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
                 </Alert>
               )}
 
+              <OfficialRtcPanel key={mit.produto.id} ncm={proposedNcm} cst={proposedCst} cClassTrib={proposedClassTrib} referenceDate={effectiveDate} initial={mit.officialRtc} onSelect={(cst,ct)=>{setProposedCst(cst);setProposedClassTrib(ct);setSelectedFields(old=>({...old,ibscbs:true}));setActiveProposal(null);}} />
               {/* Comparador em 3 Colunas */}
               <div className="overflow-x-auto rounded-md border">
                 <table className="w-full text-left text-xs">

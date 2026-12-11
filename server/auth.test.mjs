@@ -179,6 +179,32 @@ test("Bloqueio de acesso externo enquanto senha padrão estiver ativa, troca obr
       headers: { "cf-connecting-ip": "203.0.113.10", cookie: cookieAuditor },
     });
     assert.equal(forbiddenUsers.status, 403);
+    // O perfil autenticado nunca pode herdar o administrador legado do arquivo session.json.
+    const auditorHeaders = { "cf-connecting-ip": "203.0.113.10", cookie: cookieAuditor, "content-type": "application/json" };
+    const auditSession = await fetch(`${baseUrl}/api/session`, { headers: auditorHeaders });
+    assert.equal(auditSession.status, 200);
+    const sessionView = await auditSession.json();
+    assert.equal(sessionView.role, "auditor");
+    assert.equal(sessionView.permissions.executeUpdate, false);
+    assert.equal(Object.hasOwn(sessionView, "token"), false);
+    for (const path of ["/api/session", "/api/config/save", "/api/ansg/test", "/api/write-policy/enable",
+      "/api/write-policy/disable", "/api/write-policy/verify-backup", "/api/proposals/11111111-1111-4111-8111-111111111111/approve",
+      "/api/proposals/11111111-1111-4111-8111-111111111111/reject", "/api/proposals/11111111-1111-4111-8111-111111111111/apply",
+      "/api/revert/11111111-1111-4111-8111-111111111111/apply"]) {
+      const forbidden = await fetch(baseUrl + path, {
+        method: "POST", headers: auditorHeaders, body: JSON.stringify({ role: "administrador" }),
+      });
+      assert.equal(forbidden.status, 403, path);
+    }
+    const localAnonymous = await fetch(baseUrl + "/api/config");
+    assert.equal(localAnonymous.status, 401);
+    // Sem conexão real, a simulação não pode fabricar o estado atual do produto.
+    const noDatabase = await fetch(baseUrl + "/api/proposals/11111111-1111-4111-8111-111111111111/simulate", {
+      method: "POST", headers: { cookie: cookieRemote, "content-type": "application/json" }, body: "{}",
+    });
+    assert.equal(noDatabase.status, 400);
+    assert.match((await noDatabase.json()).error, /ANSG real/);
+
   } finally {
     server.close();
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
