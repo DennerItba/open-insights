@@ -86,6 +86,33 @@ export function createOfficialRtcClient({ fetchImpl = fetch, timeoutMs = 8000 } 
     }
     return {...output,status:"par_compativel",reason:"Par NCM/cClassTrib aceito pela RFB; incidência, operação e características ainda precisam ser confirmadas."};
   }
+  async function candidates({ ncm, referenceDate, documentType="55", cst, regime, query="" }) {
+    ncm=digits(ncm,8); const data=dateValue(referenceDate);
+    const engine=calculatorFor(regime);
+    if(!engine) throw new Error("Confirme o regime da empresa antes de pesquisar classificações.");
+    if(!["55","65"].includes(documentType)) throw new Error("Documento inválido.");
+    if(cst) cst=digits(cst,3);
+    const ncmRecord=await request("regular",dataRoot+"/ncm",{query:{ncm,data}});
+    if(typeof ncmRecord.result?.tributadoPeloImpostoSeletivo!=="boolean") throw new Error("NCM não confirmado na base oficial.");
+    const catalog=await request("regular",dataRoot+"/classificacoes-tributarias/cbs-ibs"+(cst?"/"+cst:""),{query:{data}});
+    if(!Array.isArray(catalog.result)) throw new Error("Catálogo oficial inválido.");
+    const search=String(query||"").trim().toLocaleLowerCase("pt-BR");
+    const filtered=catalog.result.filter(c=>/^\d{6}$/.test(String(c.codigo)) &&
+       Array.isArray(c.tiposDfeClassificacao) && c.tiposDfeClassificacao.some(d=>String(d.tipo)===documentType) &&
+       (engine!=="simples" || c.tipoReceitaBrutaSimplesNacional!==9) &&
+       (!search || [c.codigo,c.descricao,c.descricaoTratamentoTributario].some(v=>String(v||"").toLocaleLowerCase("pt-BR").includes(search))));
+    // Limite explícito: resultados não são exaustivos quando há muitas opções.
+    const limit=80, batch=8, result=[];let failed=0;
+    for(let i=0;i<Math.min(filtered.length,limit);i+=batch){
+      const items=await Promise.allSettled(filtered.slice(i,Math.min(i+batch,limit)).map(async c=>{
+        const pair=await request("regular",dataRoot+"/classificacoes-tributarias/ncm-aplicavel",{query:{cClassTrib:c.codigo,ncm,dataOcorrenciaFatoGerador:data}});
+        if(typeof pair.result?.valido!=="boolean"||pair.result.ncm!==ncm||pair.result.cClassTrib!==c.codigo) throw new Error("Resposta inesperada.");
+        return pair.result.valido?{...c,cst:String(c.codigo).slice(0,3)}:null;
+      }));
+      for(const item of items){if(item.status==="rejected") failed++;else if(item.value) result.push(item.value);}
+    }
+    return {engine,ncm,referenceDate:data,items:result,truncated:filtered.length>limit,failed,reason:"Candidatos compatíveis com o NCM e documento. Classes sem anexo específico também podem ser aceitas pela RFB; confirme a operação e o fundamento legal antes de escolher."};
+  }
   async function calculate({ regime, crt, referenceDate, documentType="55", ncm, cst, cClassTrib, baseCalculo, uf, municipio, quantidade, unidade, aliquotasNominais, impostoSeletivo, cAtivSN, pIBSSN, pCBSSN, valorImpostoSeletivo }) {
     const engine=calculatorFor(regime);
     if(!engine) throw new Error("Regime fiscal não confirmado ou não abrangido pela calculadora.");
@@ -133,5 +160,5 @@ export function createOfficialRtcClient({ fetchImpl = fetch, timeoutMs = 8000 } 
     const state=items[0].estadoItem;
     return {engine,status:state==="CALCULADO"&&!out.simulated?"calculado":state==="CALCULO_SIMULADO"||out.simulated&&state==="CALCULADO"?"simulado":"revisar",items,total:out.result.total??null,simulatedData:out.simulated||state==="CALCULO_SIMULADO",version:out.version};
   }
-  return {status,inspect,calculate};
+  return {status,inspect,candidates,calculate};
 }
