@@ -1419,6 +1419,14 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         });
       }
 
+      if (pathname === "/api/ansg/grade-impact" && method === "POST") {
+        const body=await readJsonBody(req);
+        const params=await resolveSavedAnsgParams(dataDir);
+        const executor=createAnsgTransactionalExecutor(params);
+        const grade=await executor.inspectGradeContext(params.companyId,body.productId);
+        return sendJson(res,200,grade);
+      }
+
       if (pathname === "/api/proposals" && method === "POST") {
         const body = await readJsonBody(req);
         const cfg = await loadConfig(dataDir);
@@ -1426,8 +1434,23 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         if (!sess.permissions?.createProposal) {
           return sendJson(res, 403, { error: `Permissão negada: perfil "${sess.roleLabel}" não pode criar propostas fiscais.` });
         }
-        const companyId = String(body.companyId || cfg.companyId || "local");
-        const created = await createProposal({ ...body, companyId, actor: sess.operatorName }, dataDir);
+        const companyId = String(cfg.companyId || "");
+        if (!companyId || (body.companyId && String(body.companyId)!==companyId)) return sendJson(res,400,{error:"Selecione a empresa correspondente ao ANSG conectado."});
+        let authorizedGradeScope = null;
+        let sharedGroupImpact = [];
+        if (Array.isArray(body.changes) && body.changes.some(c=>["cstIbsCbs","cClassTrib"].includes(c.field))) {
+          const params=await resolveSavedAnsgParams(dataDir);
+          const grade=await createAnsgTransactionalExecutor(params).inspectGradeContext(companyId,body.productId);
+          if (!grade?.activeLines?.length) return sendJson(res,400,{error:"Produto sem grade ativa."});
+          if (grade.sharedCompaniesCount>1 || (grade.sharedProductsCount>1 && !grade.isHomogeneousNcm)) return sendJson(res,409,{error:"Grade com empresas ou NCMs distintos; não altere todos os produtos sem separar as regras no ERP."});
+          if(grade.sharedProductsCount>1){
+            if(body.changes.some(c=>c.field==="ncm" && String(c.beforeValue)!==String(c.afterValue))) return sendJson(res,409,{error:"Para grade compartilhada, atualize o NCM separadamente."});
+            if(body.authorizedGradeScope!==grade.scopeHash) return sendJson(res,409,{error:"Confirme o impacto da grade compartilhada e gere a proposta novamente."});
+            authorizedGradeScope=grade.scopeHash;
+            sharedGroupImpact=[`Grade ${grade.idGradeTrib}: ${grade.sharedProductsCount} produtos`];
+          }
+        }
+        const created = await createProposal({ ...body, companyId, authorizedGradeScope, sharedGroupImpact, actor: sess.operatorName }, dataDir);
         await appendAuditLog({
           category: "propostas",
           action: "criar_proposta",
