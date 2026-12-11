@@ -115,6 +115,38 @@ export function FiscalManagerApp() {
     },
   });
   const [portalUrl, setPortalUrl] = useState("");
+  const [companyCode, setCompanyCode] = useState("");
+  const [registryBusy, setRegistryBusy] = useState(false);
+  const [registryError, setRegistryError] = useState("");
+  const registryBase = String(import.meta.env.VITE_WDTECH_REGISTRY_URL || "");
+  async function openCompany() {
+    if (registryBusy || !/^[A-Z0-9]{8,32}$/.test(companyCode.trim().toUpperCase())) return;
+    setRegistryBusy(true);
+    setRegistryError("");
+    try {
+      const base = new URL(registryBase);
+      if (base.protocol !== "https:" || base.username || base.password || base.port || base.pathname !== "/" || base.search || base.hash) throw new Error("Registro indisponível");
+      const response = await fetch(new URL("/v1/resolve", base), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ companyCode: companyCode.trim().toUpperCase() }),
+        signal: AbortSignal.timeout(10000),
+        credentials: "omit",
+        redirect: "error",
+        cache: "no-store",
+      });
+      if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) throw new Error("Servidor indisponível");
+      const result = await response.json();
+      const target = new URL(result.publicUrl);
+      if (target.protocol !== "https:" || target.username || target.password || target.port || target.pathname !== "/" || target.search || target.hash ||
+          typeof result.expiresAt !== "number" || result.expiresAt <= Date.now()) throw new Error("Endereço inválido");
+      window.location.assign(target.origin);
+    } catch {
+      setRegistryError("Servidor indisponível ou código inválido. Confira o código e tente novamente.");
+    } finally {
+      setRegistryBusy(false);
+    }
+  }
   const isHostedPortal = window.location.hostname.endsWith(".vercel.app");
   const authUnavailable = authMeQuery.isError || !authMeQuery.data;
   const validPortalUrl = (() => {
@@ -213,11 +245,23 @@ export function FiscalManagerApp() {
             <>
               {isHostedPortal && (
                 <div className="space-y-3">
+                  {registryBase ? (
+                    <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void openCompany(); }}>
+                      <p className="text-sm">Informe o código fornecido pela WDTECH. O usuário e a senha serão solicitados diretamente pelo servidor da empresa.</p>
+                      <label htmlFor="company-code" className="block text-sm font-medium">Código da empresa</label>
+                      <input id="company-code" value={companyCode} onChange={(event) => setCompanyCode(event.target.value.toUpperCase())} maxLength={32} autoComplete="off" className="w-full rounded-md border bg-background p-2 text-sm" />
+                      <Button type="submit" className="w-full" disabled={registryBusy || !/^[A-Z0-9]{8,32}$/.test(companyCode.trim())}>{registryBusy ? "Localizando servidor..." : "Continuar para o login"}</Button>
+                      {registryError && <p role="alert" className="text-sm text-destructive">{registryError}</p>}
+                    </form>
+                  ) : (
+                    <>
                   <p className="text-sm">Informe o endereço HTTPS do túnel gerado em 19. Configurações na instalação WDTECH da sua empresa. O login será realizado diretamente nesse servidor, não neste portal.</p>
                   <label htmlFor="portal-url" className="block text-sm font-medium">Endereço do conector da empresa</label>
                   <input id="portal-url" type="url" value={portalUrl} onChange={(event) => setPortalUrl(event.target.value)} placeholder="https://...trycloudflare.com" className="w-full rounded-md border bg-background p-2 text-sm" />
                   <Button className="w-full" disabled={!validPortalUrl} onClick={() => { if (validPortalUrl) window.location.assign(validPortalUrl); }}>Abrir servidor da empresa</Button>
                   <p className="text-xs text-muted-foreground">Use somente o endereço fornecido pelo responsável pela instalação da sua empresa.</p>
+                    </>
+                  )}
                 </div>
               )}
               <Button variant="outline" className="w-full" onClick={() => void authMeQuery.refetch()}>Tentar novamente</Button>
