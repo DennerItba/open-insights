@@ -58,6 +58,10 @@ test("Instalação nova (virgem) não possui vínculo com DAMI EMBALAGENS, crede
     assert.equal(await verifyConnectorToken("token-invalido-000000", dirA), false);
     assert.equal(isAllowedCorsOrigin("https://wdtech-fiscal.vercel.app"), true);
     assert.equal(isAllowedCorsOrigin("https://site-desconhecido.example.com"), false);
+    assert.equal(isAllowedCorsOrigin("https://wdtechfiscal-five.vercel.app"), true);
+    assert.equal(isAllowedCorsOrigin("https://projeto-terceiro.vercel.app"), false);
+    assert.equal(isAllowedCorsOrigin("https://wdtechfiscal-five.vercel.app.evil.example"), false);
+    assert.equal(isAllowedCorsOrigin("https://portal-cliente.example.com", ["https://portal-cliente.example.com"]), true);
 
     // Preflight CORS vindo do Vercel deve retornar 204 com cabeçalhos seguros
     const preflight = await fetch(`${baseUrl}/api/health`, {
