@@ -39,12 +39,9 @@ Source: "..\WDTECH-Fiscal-Manager.vbs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\node_modules\postgres\*"; DestDir: "{app}\node_modules\postgres"; Flags: ignoreversion recursesubdirs createallsubdirs
 
-#if DirExists("..\rtc-bundle")
 Source: "..\rtc-bundle\*"; DestDir: "{app}\rtc-bundle"; Flags: ignoreversion recursesubdirs createallsubdirs
-#endif
-#if FileExists("..\runtime\node.exe")
 Source: "..\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
-#endif
+
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\{#MyAppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\wdtech-icon-v2.ico"
