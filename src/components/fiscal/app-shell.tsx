@@ -103,15 +103,35 @@ export function FiscalManagerApp() {
     }
   });
 
-  const authMeQuery = useQuery({ queryKey: ["local", "auth-me"], queryFn: localApi.getAuthMe });
+  const authMeQuery = useQuery({
+    queryKey: ["local", "auth-me"],
+    queryFn: async () => {
+      const result = await localApi.getAuthMe();
+      if (!result || typeof result.authenticated !== "boolean" || typeof result.requireAuth !== "boolean" ||
+          typeof result.isRemoteRequest !== "boolean" || typeof result.viaTunnel !== "boolean") {
+        throw new Error("O servidor não retornou uma resposta de autenticação válida.");
+      }
+      return result;
+    },
+  });
+  const [portalUrl, setPortalUrl] = useState("");
+  const isHostedPortal = window.location.hostname.endsWith(".vercel.app");
+  const authUnavailable = authMeQuery.isError || !authMeQuery.data;
+  const validPortalUrl = (() => {
+    try {
+      const u = new URL(portalUrl.trim());
+      return u.protocol === "https:" && /^[a-z0-9-]+\.trycloudflare\.com$/.test(u.hostname) &&
+        !u.username && !u.password && !u.port && u.pathname === "/" && !u.search && !u.hash ? u.origin : "";
+    } catch { return ""; }
+  })();
   const needsBootstrap = Boolean(authMeQuery.data?.needsBootstrap);
   const mustChangePassword = Boolean(authMeQuery.data?.authenticated && authMeQuery.data?.user?.mustChangePassword);
   const isAuthBlocked = needsBootstrap || mustChangePassword || Boolean(authMeQuery.data?.requireAuth && !authMeQuery.data?.authenticated);
-  const healthQuery = useQuery({ queryKey: ["local", "health"], queryFn: localApi.health, enabled: !isAuthBlocked });
+  const healthQuery = useQuery({ queryKey: ["local", "health"], queryFn: localApi.health, enabled: !isAuthBlocked && !authUnavailable });
   const notifsQuery = useQuery({
     queryKey: ["local", "notifications"],
     queryFn: () => localApi.getNotifications(true),
-    enabled: !isAuthBlocked,
+    enabled: !isAuthBlocked && !authUnavailable,
   });
 
   useEffect(() => {
@@ -127,7 +147,7 @@ export function FiscalManagerApp() {
 
   // Em nova instalação sem banco/empresa configurados, abre automaticamente a tela universal de Configurações
   useEffect(() => {
-    if (!isAuthBlocked && healthQuery.data && !healthQuery.data.configured && activeId === "dashboard") {
+    if (!isAuthBlocked && !authUnavailable && healthQuery.data && !healthQuery.data.configured && activeId === "dashboard") {
       setActiveId("configuracoes");
     }
   }, [isAuthBlocked, healthQuery.data, activeId]);
@@ -178,6 +198,34 @@ export function FiscalManagerApp() {
       default:
         return <PlaceholderView module={activeModule} />;
     }
+  }
+
+  if (authUnavailable) {
+    return (
+      <main lang="pt-BR" className="flex min-h-screen items-center justify-center bg-background p-4 text-foreground">
+        <section className="w-full max-w-md space-y-4 rounded-xl border bg-card p-6 shadow-sm">
+          <img src="/branding/wdtech-logo-v2.png" alt="Logo WDTECH" className="mx-auto size-20 object-contain" />
+          <h1 className="text-center text-xl font-bold">WDTECH Fiscal Manager</h1>
+          <p role="status" className="text-sm text-muted-foreground">
+            {authMeQuery.isPending ? "Verificando a conexão segura..." : "Servidor fiscal indisponível. Nenhuma sessão foi autenticada."}
+          </p>
+          {!authMeQuery.isPending && (
+            <>
+              {isHostedPortal && (
+                <div className="space-y-3">
+                  <p className="text-sm">Informe o endereço HTTPS do túnel gerado em 19. Configurações na instalação WDTECH da sua empresa. O login será realizado diretamente nesse servidor, não neste portal.</p>
+                  <label htmlFor="portal-url" className="block text-sm font-medium">Endereço do conector da empresa</label>
+                  <input id="portal-url" type="url" value={portalUrl} onChange={(event) => setPortalUrl(event.target.value)} placeholder="https://...trycloudflare.com" className="w-full rounded-md border bg-background p-2 text-sm" />
+                  <Button className="w-full" disabled={!validPortalUrl} onClick={() => { if (validPortalUrl) window.location.assign(validPortalUrl); }}>Abrir servidor da empresa</Button>
+                  <p className="text-xs text-muted-foreground">Use somente o endereço fornecido pelo responsável pela instalação da sua empresa.</p>
+                </div>
+              )}
+              <Button variant="outline" className="w-full" onClick={() => void authMeQuery.refetch()}>Tentar novamente</Button>
+            </>
+          )}
+        </section>
+      </main>
+    );
   }
 
   if (isAuthBlocked) {
