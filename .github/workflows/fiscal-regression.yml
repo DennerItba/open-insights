@@ -76,11 +76,15 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - name: Compilar e inicializar calculadoras oficiais
+      - name: Compilar, inicializar e testar calculadoras oficiais na mesma sessão
         shell: pwsh
-        run: ./scripts/setup-rfb-rtc.ps1 -Install
-      - name: Teste HTTP real das calculadoras oficiais
-        run: node --test server/official-rtc-live.test.mjs
+        run: |
+          ./scripts/setup-rfb-rtc.ps1 -Install
+          node --test server/official-rtc-live.test.mjs
+          if ($LASTEXITCODE -ne 0) {
+            Get-ChildItem (Join-Path $env:LOCALAPPDATA 'WDTECH\RTC-RFB') -Recurse -Filter 'stderr.log' | ForEach-Object { Get-Content $_.FullName -Tail 40 }
+            throw 'Falha no teste HTTP real.'
+          }
       - name: Preparar runtimes e motores para instalação offline
         shell: pwsh
         run: |
