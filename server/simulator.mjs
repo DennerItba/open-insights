@@ -59,12 +59,13 @@ export function simulateReformaTax(input) {
       : new Date().toISOString().slice(0, 10);
 
   const stage = getTransitionStage(referenceDate);
-  const regime = COMPANY_REGIMES[input.regime] ?? COMPANY_REGIMES.lucro_real;
+  const regime = COMPANY_REGIMES[input.regime] ?? { id: "nao_confirmado", nome: "Regime não confirmado", recolheIbsCbsForaDas: false, observacao: "Selecione o regime da empresa." };
   const cstIbsCbs = String(input.cstIbsCbs || "").trim();
   const cClassTrib = String(input.cClassTrib || "").trim();
   const fundamentoLegal = String(input.fundamentoLegal || "").trim() || stage.fase;
 
   const pendencias = [];
+  if (regime.id === "nao_confirmado") pendencias.push("Selecione o regime tributário; não é possível presumir Lucro Real.");
 
   const valorUnitario = parseDecimalScaled(input.valorUnitario, "valorUnitario");
   const quantidade = parseDecimalScaled(input.quantidade ?? "1", "quantidade");
