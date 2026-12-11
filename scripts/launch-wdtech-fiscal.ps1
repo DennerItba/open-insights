@@ -4,6 +4,20 @@ $Url = "http://127.0.0.1:$Port"
 $AppRoot = Split-Path -Parent $PSScriptRoot
 $ServerScript = Join-Path $AppRoot 'server\index.mjs'
 
+function Show-StartupError([string]$Message) {
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][System.Windows.Forms.MessageBox]::Show(
+      $Message,
+      'WDTECH Fiscal Manager',
+      [System.Windows.Forms.MessageBoxButtons]::OK,
+      [System.Windows.Forms.MessageBoxIcon]::Error
+    )
+  } catch {
+    Write-Error $Message
+  }
+}
+
 function Test-ServerReady {
   try {
     $res = Invoke-RestMethod -Uri "$Url/api/health" -TimeoutSec 2
@@ -14,16 +28,36 @@ function Test-ServerReady {
 }
 
 if (-not (Test-ServerReady)) {
-  $nodeExe = (Get-Command node -ErrorAction Stop).Source
-  Start-Process -FilePath $nodeExe `
-    -ArgumentList @('--experimental-strip-types', $ServerScript) `
-    -WorkingDirectory $AppRoot `
-    -WindowStyle Hidden
+  $bundledNode = Join-Path $AppRoot 'runtime\node.exe'
+  if (Test-Path -LiteralPath $bundledNode -PathType Leaf) {
+    $nodeExe = $bundledNode
+  } else {
+    $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
+    if (-not $nodeCommand) {
+      Show-StartupError 'O runtime do WDTECH Fiscal Manager não foi encontrado. Reinstale o aplicativo usando o instalador oficial.'
+      exit 1
+    }
+    $nodeExe = $nodeCommand.Source
+  }
 
-  $deadline = (Get-Date).AddSeconds(15)
+  if (-not (Test-Path -LiteralPath $ServerScript -PathType Leaf)) {
+    Show-StartupError "O arquivo principal do servidor não foi encontrado: $ServerScript"
+    exit 1
+  }
+
+  $serverArg = '"' + $ServerScript + '"'
+  $serverProcess = Start-Process -FilePath $nodeExe -ArgumentList @('--experimental-strip-types', $serverArg) -WorkingDirectory $AppRoot -WindowStyle Hidden -PassThru
+
+  $deadline = (Get-Date).AddSeconds(20)
   while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 300
     if (Test-ServerReady) { break }
+    if ($serverProcess.HasExited) { break }
+  }
+
+  if (-not (Test-ServerReady)) {
+    Show-StartupError 'O serviço local do WDTECH Fiscal Manager não iniciou. Verifique se a porta 3170 está disponível e reinstale o aplicativo se o problema persistir.'
+    exit 1
   }
 }
 
