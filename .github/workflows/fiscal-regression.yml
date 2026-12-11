@@ -104,7 +104,7 @@ jobs:
           $javaDir = Join-Path (Get-Location).Path 'rtc-bundle\java'
           New-Item -ItemType Directory -Force -Path $javaDir | Out-Null
           # Runtime modular da distribuição JDK 25, com módulos e licenças preservados.
-          & (Join-Path $env:JAVA_HOME 'bin\jlink.exe') --add-modules ALL-MODULE-PATH --output (Join-Path (Get-Location).Path 'rtc-bundle\java-runtime') --strip-debug --no-header-files --no-man-pages
+          & (Join-Path $env:JAVA_HOME 'bin\jlink.exe') --module-path (Join-Path $env:JAVA_HOME 'jmods') --add-modules ALL-MODULE-PATH --output (Join-Path (Get-Location).Path 'rtc-bundle\java-runtime') --strip-debug --no-header-files --no-man-pages
           if ($LASTEXITCODE -ne 0) { throw 'Falha ao gerar runtime Java.' }
           Copy-Item 'rtc-bundle\java-runtime\*' $javaDir -Recurse -Force
           Copy-Item (Join-Path $env:JAVA_HOME 'legal') $javaDir -Recurse -Force
