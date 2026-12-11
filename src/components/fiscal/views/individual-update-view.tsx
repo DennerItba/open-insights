@@ -83,12 +83,23 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
       changes.push({ field: "cstIbsCbs", table: "public.fs_grade_trib_aliq", beforeValue: mit.produto.cstIbsCbsAtual, afterValue: proposedCst.trim() });
       changes.push({ field: "cClassTrib", table: "public.fs_grade_trib_aliq", beforeValue: mit.produto.cClassTribAtual, afterValue: proposedClassTrib.trim() });
     }
-    if (!changes.length) {
+    if (!changes.some(c=>c.beforeValue.trim()!==c.afterValue.trim())) {
       toast.warning("Selecione ao menos um campo divergente com valor proposto.");
       return;
     }
     setBusy(true);
     try {
+      let authorizedGradeScope: string | undefined;
+      if (selectedFields["ibscbs"]) {
+        const impact = await localApi.getGradeImpact(mit.produto.id);
+        if (!impact) throw new Error("Produto sem grade tributária.");
+        if (impact.sharedProductsCount>1) {
+          const sample=impact.sharedSample.map(p=>p.id_prod+" · "+p.descricao+" · "+p.ncm).join("\n");
+          if (!impact.isHomogeneousNcm || impact.sharedCompaniesCount>1) throw new Error("Grade compartilhada com regras diferentes; separe as grades no Nereus.");
+          if (!window.confirm("Grade "+impact.idGradeTrib+" afeta "+impact.sharedProductsCount+" produtos. Confirme que todos possuem a mesma regra tributária nesta operação.\n"+sample+"\nAplicar a regra à grade inteira?")) return;
+          authorizedGradeScope=impact.scopeHash;
+        }
+      }
       const created = await localApi.createProposal({
         productId: mit.produto.id,
         productDescription: mit.produto.descricao || mit.ncmOficial?.description || "Produto",
@@ -96,7 +107,8 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
         changes,
         legalBasis,
         effectiveDate,
-        multipleMatches: mit.cest.multipleMatches,
+        multipleMatches: Boolean(selectedFields["cest"] && mit.cest.multipleMatches),
+        ...(authorizedGradeScope ? {authorizedGradeScope} : {}),
       });
       setActiveProposal(created);
       await queryClient.invalidateQueries({ queryKey: ["local"] });
