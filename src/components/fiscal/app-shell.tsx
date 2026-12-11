@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, ChevronLeft, ChevronRight, Lock, LogOut, Menu, Moon, Sun, X } from "lucide-react";
+import { ArrowLeft, Bell, ChevronLeft, ChevronRight, Lock, LogOut, Menu, Moon, Sun, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { LoginScreen } from "@/components/fiscal/login-screen";
 import { FISCAL_MODULES, MODULE_STATUS_META, type ModuleId } from "@/components/fiscal/modules";
+import { useFiscalNavigation } from "@/components/fiscal/navigation-history";
 import { AuditView } from "@/components/fiscal/views/audit-view";
 import { CentralGovView } from "@/components/fiscal/views/central-gov-view";
 import { ConsultaMitView } from "@/components/fiscal/views/consulta-mit-view";
@@ -25,11 +26,12 @@ import { Button } from "@/components/ui/button";
 import { localApi } from "@/services/local-api";
 
 const THEME_KEY = "wdtech.fiscal.theme";
+const MODULE_IDS = FISCAL_MODULES.map((module) => module.id);
 const GROUPS = ["Principal", "Catálogos Fiscais", "Reforma e Normas", "Auditoria e Escrita", "Sistema"] as const;
 
 export function FiscalManagerApp() {
   const queryClient = useQueryClient();
-  const [activeId, setActiveId] = useState<ModuleId>("dashboard");
+  const { activeId, navigate: setActiveId, goBack, canGoBack } = useFiscalNavigation(MODULE_IDS);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [dark, setDark] = useState<boolean>(() => {
@@ -245,6 +247,22 @@ export function FiscalManagerApp() {
               aria-label="Abrir menu"
             >
               <Menu className="size-4" />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-9 shrink-0 gap-1.5 px-2.5"
+              disabled={!canGoBack}
+              onClick={() => {
+                setMobileMenuOpen(false);
+                goBack();
+              }}
+              aria-label="Voltar à tela anterior"
+              title={canGoBack ? "Voltar à tela anterior" : "Nenhuma tela anterior no aplicativo"}
+            >
+              <ArrowLeft className="size-4" />
+              <span>Voltar</span>
             </Button>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
