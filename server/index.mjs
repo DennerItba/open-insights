@@ -34,7 +34,7 @@ import {
 } from "./audit-jobs.mjs";
 import { getCentralTablesSummary, syncIbgeMunicipios } from "./central-catalog.mjs";
 import { CONFAZ_CEST_SEGMENTS, importLocalCestCatalog, loadLocalCestCatalog, matchCestForNcm } from "./cest.mjs";
-import { loadSavedCompanyProfile, searchCnaeCatalog, syncCompanyFiscalProfile } from "./company-profile.mjs";
+import { getCompanyFiscalContext, confirmCompanyFiscalRegime, searchCnaeCatalog, syncCompanyFiscalProfile } from "./company-profile.mjs";
 import { hasProtectedPassword, loadProtectedPassword, saveProtectedPassword } from "./dpapi.mjs";
 import { listBackups } from "./backup.mjs";
 import { runSystemDiagnostics } from "./diagnostics.mjs";
@@ -964,7 +964,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         let companyProfile = null;
         try {
           const cfg = await loadConfig(dataDir);
-          if (cfg.companyId) companyProfile = await loadSavedCompanyProfile(cfg.companyId, dataDir);
+          if (cfg.companyId) companyProfile = await getCompanyFiscalContext(await resolveSavedAnsgParams(dataDir), { dataDir, referenceDate });
         } catch {
           // optional
         }
@@ -999,6 +999,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/audit/jobs" && method === "POST") {
+        const body = await readJsonBody(req);
         const params = await resolveSavedAnsgParams(dataDir);
         const companyId = params.companyId;
         if (!companyId) return sendJson(res, 400, { error: "Selecione uma empresa em Configurações antes de iniciar a auditoria em massa." });
@@ -1012,8 +1013,13 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           // allow mass audit even without NCM loaded, flagging accordingly
         }
         const cestLocalCatalog = await loadLocalCestCatalog(dataDir);
+        const referenceDate = typeof body.referenceDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.referenceDate) ? body.referenceDate : new Date().toISOString().slice(0,10);
+        let companyRegime = "nao_confirmado";
+        try { companyRegime = (await getCompanyFiscalContext(params, { dataDir, referenceDate })).fiscalContext.regime || "nao_confirmado"; } catch { /* perfil pendente */ }
+        let rtcCatalog = null;
+        try { rtcCatalog = (await loadLocalRtcCatalog(dataDir)).catalog; } catch { /* fonte indisponível */ }
         const started = startMassAuditJob({
-          companyId,
+          companyId, companyRegime, referenceDate, rtcCatalog,
           ncmCatalog,
           ncmSnapshot,
           cestLocalCatalog,
@@ -1195,12 +1201,14 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         try { rtcCatalog = (await loadLocalRtcCatalog(dataDir)).catalog; } catch { /* optional */ }
         try { ncmCatalog = (await loadLocalNcm(dataDir)).catalog; } catch { /* optional */ }
         const cestLocalCatalog = await loadLocalCestCatalog(dataDir);
+        let fiscalProfile = null;
+        try { fiscalProfile = await getCompanyFiscalContext(await resolveSavedAnsgParams(dataDir), { dataDir, referenceDate: body.referenceDate }); } catch { /* contexto não confirmado */ }
         const report = evaluateReformaAudit({
           product: body.product || {},
           rtcCatalog,
           ncmCatalog,
           cestLocalCatalog,
-          companyRegime: body.companyRegime || "lucro_real",
+          companyRegime: fiscalProfile?.fiscalContext?.regime || "nao_confirmado",
           documentType: body.documentType || "NFE",
           referenceDate: body.referenceDate || new Date().toISOString().slice(0, 10),
         });
@@ -1476,18 +1484,17 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/company/profile" && method === "GET") {
-        const cfg = await loadConfig(dataDir);
-        const companyId = cfg.companyId || "1";
-        let profile = await loadSavedCompanyProfile(companyId, dataDir);
-        if (!profile && cfg.companyId) {
-          try {
-            const params = await resolveSavedAnsgParams(dataDir);
-            profile = await syncCompanyFiscalProfile(params, { dataDir });
-          } catch {
-            // ANSG não conectado ainda
-          }
-        }
+        let profile = null;
+        try { profile = await getCompanyFiscalContext(await resolveSavedAnsgParams(dataDir), { dataDir, referenceDate: url.searchParams.get("referenceDate") || undefined }); } catch { /* conexão ainda não configurada */ }
         return sendJson(res, 200, { available: Boolean(profile), profile });
+      }
+
+      if (pathname === "/api/company/regime" && method === "POST") {
+        if (!authSess || !authSess.permissions?.configureConnection) return sendJson(res, 403, { error: "Confirmação fiscal reservada ao administrador." });
+        const body = await readJsonBody(req);
+        const profile = await confirmCompanyFiscalRegime(await resolveSavedAnsgParams(dataDir), body, { dataDir, actor: authSess.operatorName });
+        await appendAuditLog({ category: "empresa", action: "confirmar_regime_fiscal", actor: authSess.operatorName, message: `Regime ${body.regime} confirmado para ${body.validFrom} a ${body.validTo}.` }, dataDir);
+        return sendJson(res, 200, { ok: true, profile });
       }
 
       if (pathname === "/api/company/profile/sync" && method === "POST") {
