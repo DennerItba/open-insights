@@ -1,3 +1,4 @@
+import { evaluateReformaAudit } from "./reforma-tributaria.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import { appendAuditLog, getDataDir } from "./store.mjs";
 
 const activeJobs = new Map();
 
-export function evaluateAuditRow(item, ncmByCode, cestLocalCatalog = null) {
+export function evaluateAuditRow(item, ncmByCode, cestLocalCatalog = null, fiscalOptions = null) {
   const ncmRaw = String(item.ncm || "").trim();
   const ncmNorm = normalizeNcm(ncmRaw);
   const officialNcm = ncmNorm && ncmByCode ? ncmByCode.get(ncmNorm) ?? null : null;
@@ -56,7 +57,11 @@ export function evaluateAuditRow(item, ncmByCode, cestLocalCatalog = null) {
     classificacaoInsuficiente = true;
   }
 
-  const temDivergencia = semNcm || ncmFormatoInvalido || ncmNaoLocalizado || eanInvalido || (cestRaw && !cestNorm);
+  const reforma = fiscalOptions ? evaluateReformaAudit({ product: item, ncmCatalog: ncmByCode ? { entries: officialNcm ? [officialNcm] : [] } : null, cestLocalCatalog, ...fiscalOptions }) : null;
+  if (reforma?.regime.id === "nao_confirmado") flags.push("regime_nao_confirmado");
+  if (reforma?.impostoSeletivo.status === "candidato_anexo_xvii") flags.push("is_revisar");
+  if (reforma?.issues.some(i => i.campo === "IBS/CBS")) flags.push("ibscbs_revisar");
+  const temDivergencia = reforma?.classificacao === "divergencia_identificada" || semNcm || ncmFormatoInvalido || ncmNaoLocalizado || eanInvalido || (cestRaw && !cestNorm);
   const status = temDivergencia
     ? "divergencia_identificada"
     : cestMatch.multipleMatches
@@ -72,7 +77,8 @@ export function evaluateAuditRow(item, ncmByCode, cestLocalCatalog = null) {
     ncm: ncmRaw,
     ncmOficialDesc: officialNcm?.description || "",
     cest: cestRaw,
-    status,
+    status: reforma && (flags.includes("regime_nao_confirmado") || flags.includes("is_revisar") || flags.includes("ibscbs_revisar")) && !temDivergencia ? "revisao_especializada" : status,
+    reforma,
     flags,
     metrics: {
       semNcm,
@@ -121,6 +127,9 @@ export function startMassAuditJob({
   ncmCatalog,
   ncmSnapshot,
   cestLocalCatalog = null,
+  companyRegime = null,
+  referenceDate,
+  rtcCatalog = null,
   chunkSize = 200,
   dataDir = getDataDir(),
 }) {
@@ -176,7 +185,7 @@ export function startMassAuditJob({
 
         for (const item of items) {
           if (job.cancelled) break;
-          const evaluated = evaluateAuditRow(item, ncmByCode, cestLocalCatalog);
+          const evaluated = evaluateAuditRow(item, ncmByCode, cestLocalCatalog, companyRegime ? { companyRegime, referenceDate, rtcCatalog } : null);
           job.rows.push({
             id: evaluated.id,
             descricao: evaluated.descricao,
@@ -186,6 +195,7 @@ export function startMassAuditJob({
             cest: evaluated.cest,
             status: evaluated.status,
             flags: evaluated.flags,
+            reforma: evaluated.reforma,
           });
           job.metrics.produtosAnalisados += 1;
           if (evaluated.metrics.semNcm) job.metrics.semNcm += 1;
