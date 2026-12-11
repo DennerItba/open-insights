@@ -87,9 +87,10 @@ export async function applyApprovedProposal({
     if (proposal.changes.some((c) => c.field === "cstIbsCbs" || c.field === "cClassTrib")) {
       const grade = await executor.inspectGradeContext(companyId, proposal.productId);
       if (!grade?.activeLines?.length) throw new Error("Produto sem grade tributária ativa.");
-      if (grade.sharedProductsCount > 1 || grade.sharedCompaniesCount > 1) {
+      if (grade.sharedCompaniesCount > 1 || (grade.sharedProductsCount > 1 && (!grade.isHomogeneousNcm || !proposal.authorizedGradeScope || proposal.authorizedGradeScope !== grade.scopeHash))) {
         throw new Error("Grade compartilhada: revisar todos os produtos atingidos antes de autorizar alterações.");
       }
+      if (proposal.authorizedGradeScope && proposal.authorizedGradeScope !== grade.scopeHash) throw new Error("Escopo de grade alterado após aprovação.");
     }
   }
 
@@ -176,6 +177,8 @@ export async function applyApprovedProposal({
       productId: proposal.productId,
       changes: proposal.changes,
       expectedRows: 1,
+      allowSharedGrade: Boolean(proposal.authorizedGradeScope),
+      authorizedGradeScope: proposal.authorizedGradeScope || null,
     });
     const expectedTotal = txResult.expectedAffectedRows ?? 1;
     if (txResult.affectedRows !== expectedTotal) {
