@@ -50,7 +50,7 @@ export function createOfficialRtcClient({ fetchImpl = fetch, timeoutMs = 8000 } 
   async function status() {
     const entries = await Promise.all(Object.keys(origins).map(async engine => {
       try {
-        const {result} = await request(engine,"/api/versao");
+        const {result} = await request(engine,engine==="regular"?dataRoot+"/versao":"/api/versao");
         if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("Versão inválida.");
         return [engine,{ available:true, version:result }];
       } catch (err) { return [engine,{ available:false,error:err.message }]; }
@@ -64,7 +64,7 @@ export function createOfficialRtcClient({ fetchImpl = fetch, timeoutMs = 8000 } 
     if (typeof ncmInfo.result?.tributadoPeloImpostoSeletivo !== "boolean") throw new Error("Contrato NCM inesperado.");
     const output = { engine, referenceDate:data, ncm, regime, ncmInfo:ncmInfo.result, simulatedData:ncmInfo.simulated, classification:null, activities:null, status:"classificacao_pendente", reason:"Informe CST e cClassTrib para validar a classificação." };
     if (!engine) return {...output,status:"regime_pendente",reason:"Regime não confirmado ou fora do escopo das calculadoras."};
-    if (!cst && !cClassTrib) return output;
+    if (!cst || !cClassTrib) return output;
     cst = digits(cst,3); cClassTrib=digits(cClassTrib,6);
     if (!cClassTrib.startsWith(cst)) return {...output,status:"divergencia",reason:"CST incompatível com cClassTrib."};
     let classification;
@@ -72,6 +72,7 @@ export function createOfficialRtcClient({ fetchImpl = fetch, timeoutMs = 8000 } 
     catch(err) { if(err.status===404) return {...output,status:"divergencia",reason:"cClassTrib ausente ou fora de vigência na RFB."}; throw err; }
     if (classification.result?.codigo !== cClassTrib) throw new Error("Contrato cClassTrib inesperado.");
     output.classification=classification.result;
+    if (Array.isArray(classification.result.tiposDfeClassificacao) && !classification.result.tiposDfeClassificacao.some(d => String(d.tipo) === documentType)) return {...output,status:"divergencia",reason:"cClassTrib não admitido para o documento fiscal selecionado."};
     output.simulatedData ||= classification.simulated;
     const pair=await request("regular",dataRoot+"/classificacoes-tributarias/ncm-aplicavel",{query:{cClassTrib,ncm,dataOcorrenciaFatoGerador:data}});
     if (typeof pair.result?.valido !== "boolean" || pair.result?.ncm !== ncm || pair.result?.cClassTrib !== cClassTrib) throw new Error("Contrato de validação NCM inesperado.");
