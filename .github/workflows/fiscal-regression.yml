@@ -61,7 +61,7 @@ jobs:
   windows-installer:
     needs: validate
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -72,6 +72,45 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Compilar e inicializar calculadoras oficiais
+        shell: pwsh
+        run: ./scripts/setup-rfb-rtc.ps1 -Install
+      - name: Teste HTTP real das calculadoras oficiais
+        run: node --test server/official-rtc-live.test.mjs
+      - name: Preparar runtimes e motores para instalação offline
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:LOCALAPPDATA 'WDTECH\RTC-RFB'
+          $engines = @(
+            @{Name='regular';Dir='regular-0d4b073da96d';Jar='api-regime-geral.jar'},
+            @{Name='simples';Dir='simples-a926d5a76095';Jar='api-simples-nacional.jar'}
+          )
+          foreach ($e in $engines) {
+            $source = Join-Path $root $e.Dir
+            $dest = Join-Path 'rtc-bundle' $e.Name
+            New-Item -ItemType Directory -Force -Path (Join-Path $dest 'calculadora\db') | Out-Null
+            Copy-Item (Join-Path $source ('target\'+$e.Jar)) $dest
+            Copy-Item (Join-Path $source 'calculadora\db\calculadora-pro.db') (Join-Path $dest 'calculadora\db')
+            Copy-Item (Join-Path $source 'LICENSE') $dest
+          }
+          $javaDir = Join-Path (Get-Location).Path 'rtc-bundle\java'
+          New-Item -ItemType Directory -Force -Path $javaDir | Out-Null
+          # Runtime modular da distribuição JDK 25, com módulos e licenças preservados.
+          & (Join-Path $env:JAVA_HOME 'bin\jlink.exe') --add-modules ALL-MODULE-PATH --output (Join-Path (Get-Location).Path 'rtc-bundle\java-runtime') --strip-debug --no-header-files --no-man-pages
+          if ($LASTEXITCODE -ne 0) { throw 'Falha ao gerar runtime Java.' }
+          Copy-Item 'rtc-bundle\java-runtime\*' $javaDir -Recurse -Force
+          Copy-Item (Join-Path $env:JAVA_HOME 'legal') $javaDir -Recurse -Force
+          Remove-Item 'rtc-bundle\java-runtime' -Recurse -Force
+          New-Item -ItemType Directory -Force -Path 'runtime' | Out-Null
+          $node = (Get-Command node).Source
+          Copy-Item $node 'runtime\node.exe'
+          $nodeLicense = Join-Path (Split-Path $node) 'LICENSE'
+          if (Test-Path $nodeLicense) { Copy-Item $nodeLicense 'runtime\LICENSE' }
+          else { Invoke-WebRequest -Uri ("https://raw.githubusercontent.com/nodejs/node/" + (node -v) + "/LICENSE") -OutFile 'runtime\LICENSE' }
       - name: Compilar instalador Inno Setup
         shell: pwsh
         run: |
