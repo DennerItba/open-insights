@@ -57,3 +57,38 @@ jobs:
         run: npm test
       - name: Build de produção
         run: npm run build
+
+  windows-installer:
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Compilar instalador Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar Inno Setup.' }
+          }
+          & $iscc 'installer\wdtech-fiscal-manager.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Falha na compilação do instalador.' }
+          $setup = Get-ChildItem 'release\*.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'Instalador não gerado.' }
+          Get-FileHash -Algorithm SHA256 $setup.FullName | Format-List | Out-File 'release\SHA256.txt'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WDTECH-Fiscal-Manager-Windows
+          path: |
+            release/*.exe
+            release/SHA256.txt
+          if-no-files-found: error
