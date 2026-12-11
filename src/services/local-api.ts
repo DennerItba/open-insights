@@ -762,6 +762,8 @@ export const localApi = {
     }>(`/api/fiscal/cest/lookup?ncm=${encodeURIComponent(ncm)}`),
   getOfficialRtcStatus: () => requestJson<Record<"regular" | "simples", { available: boolean; version?: unknown; error?: string }>>("/api/rtc/official/status"),
   inspectOfficialRtc: (payload: Pick<OfficialRtcOperation, "ncm" | "cst" | "cClassTrib" | "referenceDate" | "documentType"> & { cAtivSN?: string; anexos?: string }) => requestJson<OfficialRtcInspection>("/api/rtc/official/inspect", { method: "POST", body: JSON.stringify(payload) }),
+  getOfficialRtcCandidates: (payload: { ncm: string; referenceDate: string; documentType: "55" | "65"; cst?: string; query?: string }) =>
+    requestJson<{ items: Array<{codigo:string;cst:string;descricao?:string;descricaoTratamentoTributario?:string}>; truncated:boolean; failed:number; reason:string }>("/api/rtc/official/candidates", { method: "POST", body: JSON.stringify(payload) }),
   calculateOfficialRtc: (payload: OfficialRtcOperation) => requestJson<OfficialRtcCalculation>("/api/rtc/official/calculate", { method: "POST", body: JSON.stringify(payload) }),
   analyzeMit: (payload: { query?: string; product?: Record<string, unknown>; referenceDate?: string }) =>
     requestJson<MitAnalysisResult>("/api/mit/analyze", { method: "POST", body: JSON.stringify(payload) }),
