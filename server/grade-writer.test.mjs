@@ -14,6 +14,10 @@ import { approveProposal, createProposal } from "./proposals.mjs";
 import { getDataDir, loadConfig } from "./store.mjs";
 
 async function resolveDisposablePgParams() {
+  // CI: banco postgres efêmero do runner, nunca ANSG de cliente.
+  if (process.env.CI === "true" && process.env.WDTECH_TEST_PG_PASSWORD) {
+    return {host:"127.0.0.1",port:5432,database:"postgres",user:"postgres",password:process.env.WDTECH_TEST_PG_PASSWORD,sslMode:"disable"};
+  }
   try {
     const dir = getDataDir();
     const cfg = await loadConfig(dir);
