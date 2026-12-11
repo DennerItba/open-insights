@@ -231,7 +231,7 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
                 </Alert>
               )}
 
-              <OfficialRtcPanel key={mit.produto.id} ncm={proposedNcm} cst={proposedCst} cClassTrib={proposedClassTrib} referenceDate={effectiveDate} initial={mit.officialRtc} />
+              <OfficialRtcPanel key={mit.produto.id} ncm={proposedNcm} cst={proposedCst} cClassTrib={proposedClassTrib} referenceDate={effectiveDate} initial={mit.officialRtc} onSelect={(cst,ct)=>{setProposedCst(cst);setProposedClassTrib(ct);setSelectedFields(old=>({...old,ibscbs:true}));setActiveProposal(null);}} />
               {/* Comparador em 3 Colunas */}
               <div className="overflow-x-auto rounded-md border">
                 <table className="w-full text-left text-xs">
