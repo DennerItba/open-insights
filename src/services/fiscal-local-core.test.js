@@ -1,0 +1,13 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { auditProducts } from "./fiscal-local-core.js";
+const catalog={"published":"Teste","act":"Ato sintético","entries":[{"code":"01012100","description":"Exemplo","validFrom":"2026-01-01","validTo":"9999-12-31","act":"Teste"}]};
+const snapshot={"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","checkedAt":"2026-12-09T00:00:00Z"};
+const sample={"id":"001","ncm":"0101.21.00","gtin":"4006381333931","cst":"000","cClassTrib":"000001"};
+test("preserva zeros e encontra NCM",()=>assert.ok((()=>auditProducts(catalog,[sample],snapshot).rows[0].ncm.reference.code==="01012100")()));
+test("ausência não vira dispensa",()=>assert.ok((()=>auditProducts(catalog,[{id:"2"}],snapshot).rows[0].cest.status==="aplicabilidade_nao_verificada")()));
+test("código desconhecido não é revogação",()=>assert.ok((()=>auditProducts(catalog,[{id:"2",ncm:"99999999"}],snapshot).rows[0].ncm.status==="nao_consta_na_referencia")()));
+test("RTC não autoriza escrita",()=>assert.ok((()=>{const r=auditProducts(catalog,[sample],snapshot).rows[0];return r.rtc.status==="prefixo_compativel"&&r.rtc.ibs===null&&!r.autoriza_escrita;})()));
+test("recusa NCM numérico",()=>assert.ok((()=>{try{auditProducts(catalog,[{id:"1",ncm:1012100}],snapshot);return false;}catch{return true;}})()));
+test("recusa identificador duplicado",()=>assert.ok((()=>{try{auditProducts(catalog,[sample,sample],snapshot);return false;}catch{return true;}})()));
+test("GTIN inválido é sinalizado",()=>assert.ok((()=>auditProducts(catalog,[{...sample,gtin:"4006381333932"}],snapshot).rows[0].gtin.status==="digito_invalido")()));

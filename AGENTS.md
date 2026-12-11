@@ -1,10 +1,5 @@
-<!-- LOVABLE:BEGIN -->
-> [!IMPORTANT]
-> This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
-> published git history — force pushing, or rebasing/amending/squashing commits
-> that are already pushed — as it rewrites history on Lovable's side and the
-> user will likely lose their project history.
->
-> Commits you push to the connected branch sync back to Lovable and show up in
-> the editor, so keep the branch in a working state.
-<!-- LOVABLE:END -->
+# WDTECH Fiscal Manager — orientação permanente de engenharia
+
+Projeto local Windows, desenvolvido no Antigravity, versionado no GitHub. Não é ERP; é manutenção fiscal de produtos do ANSG/Nereus. Não usar serviços externos de geração de aplicativo. Não exigir comandos de terminal do proprietário: o agente executa os comandos, instala dependências, compila, testa, corrige e abre o aplicativo.
+
+Leia docs/ENTREGA_ANTIGRAVITY.md antes de implementar. Preserve histórico Git, alterações locais e código funcional. Nunca sobrescreva mudanças não confirmadas. Use apenas credenciais locais autorizadas e permissões mínimas; não exponha ANSG à internet nem inclua credenciais/produtos em commits. Não grave no ANSG antes de mapeamento, revisão, backup e aprovação explícita. Não declare conformidade fiscal com testes sintéticos. Não invente códigos, alíquotas, fontes ou normativas.

@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { evaluateReformaAudit, getTransitionStage } from "./reforma-tributaria.mjs";
+import { importRtcCatalog, listRtcVersions, loadLocalRtcCatalog, validateCstAndClassTrib } from "./rtc-catalog.mjs";
+import { formatScaled, parseDecimalScaled, simulateReformaTax } from "./simulator.mjs";
+
+const syntheticRtcInput = {
+  csts: [
+    { cst: "000", descricao: "Tributação integral", indGIbsCbs: true, validFrom: "2026-01-01", validTo: "9999-12-31" },
+    { cst: "200", descricao: "Alíquota zero ou reduzida", indGIbsCbs: true, indGRed: true, validFrom: "2026-01-01", validTo: "9999-12-31" },
+    { cst: "510", descricao: "Diferimento", indGIbsCbs: true, indGDif: true, validFrom: "2026-01-01", validTo: "9999-12-31" },
+    { cst: "550", descricao: "Suspensão", indGIbsCbs: false, validFrom: "2026-01-01", validTo: "9999-12-31" },
+    { cst: "800", descricao: "Crédito presumido", indGIbsCbs: true, indGCredPres: true, validFrom: "2026-01-01", validTo: "9999-12-31" },
+  ],
+  classtribs: [
+    { cst: "000", cClassTrib: "000001", nome: "Tributação integral padrão", lc214: "Art. 4º", reducaoIbs: 0, reducaoCbs: 0, indNfe: true, indNfce: true, validFrom: "2026-01-01", validTo: "9999-12-31" },
+    { cst: "200", cClassTrib: "200003", nome: "Cesta Básica Nacional", lc214: "Anexo I", reducaoIbs: 100, reducaoCbs: 100, indNfe: true, indNfce: true, validFrom: "2026-01-01", validTo: "9999-12-31" },
+    { cst: "200", cClassTrib: "200028", nome: "Redução 60% higiene/limpeza", lc214: "Anexo VIII", reducaoIbs: 60, reducaoCbs: 60, indNfe: true, indNfce: true, validFrom: "2026-01-01", validTo: "9999-12-31" },
+    { cst: "510", cClassTrib: "510001", nome: "Diferimento insumos", lc214: "LC 214/25", indNfe: true, indNfce: false, validFrom: "2026-01-01", validTo: "9999-12-31" },
+    { cst: "550", cClassTrib: "550001", nome: "Suspensão regime aduaneiro", lc214: "Art. 82", indNfe: true, indNfce: false, validFrom: "2026-01-01", validTo: "2026-12-31" },
+  ],
+};
+
+test("RTC: importação versionada SHA-256 de CST e cClassTrib + validação de compatibilidade e vigência", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "wdtech-rtc-"));
+  try {
+    const imported = await importRtcCatalog(syntheticRtcInput, { version: "IT-TEST-1", source: "Sintético" }, dir);
+    assert.equal(imported.snapshot.cstCount, 5);
+    assert.equal(imported.snapshot.cClassTribCount, 5);
+    assert.match(imported.snapshot.sha256, /^[a-f0-9]{64}$/);
+
+    const loaded = await loadLocalRtcCatalog(dir);
+    assert.equal(loaded.snapshot.sha256, imported.snapshot.sha256);
+    assert.equal((await listRtcVersions(dir)).length, 1);
+
+    const ok = validateCstAndClassTrib(loaded.catalog, "200", "200003", "2026-12-09", "NFE");
+    assert.equal(ok.valid, true);
+
+    const badPrefix = validateCstAndClassTrib(loaded.catalog, "200", "000001", "2026-12-09", "NFE");
+    assert.equal(badPrefix.valid, false);
+
+    const badDoc = validateCstAndClassTrib(loaded.catalog, "510", "510001", "2026-12-09", "NFCE");
+    assert.equal(badDoc.valid, false);
+
+    const expired = validateCstAndClassTrib(loaded.catalog, "550", "550001", "2027-01-15", "NFE");
+    assert.equal(expired.valid, false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Simulador: precisão monetária exata (BigInt), tributação integral, alíquota zero, redução, diferimento e crédito presumido", () => {
+  // Precisão monetária sem erro de ponto flutuante (0.10 + 0.20 === 0.30)
+  assert.equal(formatScaled(parseDecimalScaled("0.10", "a") + parseDecimalScaled("0.20", "b"), 2), "0.30");
+
+  // Tributação integral — Vigência 2026 (0,1% IBS UF + 0,9% CBS)
+  const integral2026 = simulateReformaTax({
+    valorUnitario: "100.00",
+    quantidade: "2",
+    desconto: "10.00",
+    acrescimos: "10.00",
+    referenceDate: "2026-12-09",
+    regime: "lucro_real",
+    cstIbsCbs: "000",
+    cClassTrib: "000001",
+  });
+  assert.equal(integral2026.bloqueado, false);
+  assert.equal(integral2026.resultado.baseCalculo, "200.00");
+  assert.equal(integral2026.resultado.valorIbsEstadual, "0.20");
+  assert.equal(integral2026.resultado.valorCbs, "1.80");
+  assert.equal(integral2026.resultado.totalTributosIbsCbs, "2.00");
+
+  // Alíquota zero (redução 100%)
+  const zero = simulateReformaTax({
+    valorUnitario: "150.00",
+    quantidade: "1",
+    referenceDate: "2026-12-09",
+    regime: "lucro_real",
+    cstIbsCbs: "200",
+    cClassTrib: "200003",
+    reducaoIbsPercentual: "100",
+    reducaoCbsPercentual: "100",
+  });
+  assert.equal(zero.bloqueado, false);
+  assert.equal(zero.resultado.totalTributosIbsCbs, "0.00");
+
+  // Redução de 60%
+  const red60 = simulateReformaTax({
+    valorUnitario: "1000.00",
+    quantidade: "1",
+    referenceDate: "2027-03-01",
+    regime: "lucro_presumido",
+    cstIbsCbs: "200",
+    cClassTrib: "200028",
+    aliquotaIbsEstadual: "10.00",
+    aliquotaIbsMunicipal: "0.00",
+    aliquotaCbs: "8.00",
+    reducaoIbsPercentual: "60",
+    reducaoCbsPercentual: "60",
+  });
+  assert.equal(red60.bloqueado, false);
+  assert.equal(red60.resultado.aliquotaEfetivaIbsEstadual, "4.0000");
+  assert.equal(red60.resultado.aliquotaEfetivaCbs, "3.2000");
+  assert.equal(red60.resultado.valorIbsEstadual, "40.00");
+  assert.equal(red60.resultado.valorCbs, "32.00");
+
+  // Diferimento 50% + Crédito presumido 1%
+  const difCred = simulateReformaTax({
+    valorUnitario: "1000.00",
+    quantidade: "1",
+    referenceDate: "2027-06-01",
+    regime: "lucro_real",
+    cstIbsCbs: "510",
+    cClassTrib: "510001",
+    aliquotaIbsEstadual: "10.00",
+    aliquotaIbsMunicipal: "0.00",
+    aliquotaCbs: "10.00",
+    diferimentoPercentual: "50",
+    creditoPresumidoPercentual: "1",
+  });
+  assert.equal(difCred.bloqueado, false);
+  assert.equal(difCred.resultado.valorDiferido, "100.00");
+  assert.equal(difCred.resultado.valorCreditoPresumido, "10.00");
+  assert.equal(difCred.resultado.totalTributosIbsCbs, "90.00");
+});
+
+test("Simulador e Cronograma: Simples Nacional vs. Regime Regular, vigência 2027 bloqueada sem alíquota oficial e transição 2029–2033", () => {
+  const simples = simulateReformaTax({
+    valorUnitario: "500.00",
+    quantidade: "1",
+    referenceDate: "2026-12-09",
+    regime: "simples_nacional",
+    cstIbsCbs: "000",
+    cClassTrib: "000001",
+  });
+  assert.equal(simples.bloqueado, false);
+  assert.equal(simples.resultado.totalTributosIbsCbs, "0.00");
+
+  const simplesRegular = simulateReformaTax({
+    valorUnitario: "500.00",
+    quantidade: "1",
+    referenceDate: "2026-12-09",
+    regime: "simples_nacional_regular_ibscbs",
+    cstIbsCbs: "000",
+    cClassTrib: "000001",
+  });
+  assert.equal(simplesRegular.bloqueado, false);
+  assert.equal(simplesRegular.resultado.totalTributosIbsCbs, "5.00");
+
+  // Vigência 2027 sem informar CBS oficial deve bloquear o cálculo conclusivo (nunca inventar alíquota)
+  const blocked2027 = simulateReformaTax({
+    valorUnitario: "100.00",
+    quantidade: "1",
+    referenceDate: "2027-01-10",
+    regime: "lucro_real",
+    cstIbsCbs: "000",
+    cClassTrib: "000001",
+  });
+  assert.equal(blocked2027.bloqueado, true);
+  assert.ok(blocked2027.pendencias.some((p) => p.includes("CBS")));
+
+  assert.equal(getTransitionStage("2029-05-01").periodo, "2029 a 2032");
+  assert.equal(getTransitionStage("2033-01-01").periodo, "2033");
+});
+
+test("Auditoria Reforma Tributária: regras conflitantes, fonte indisponível e classificação parcial", () => {
+  const ncmCat = { entries: [{ code: "01012100", description: "Cavalo", validFrom: "2026-01-01", validTo: "9999-12-31", act: "Ato" }] };
+
+  const conflict = evaluateReformaAudit({
+    product: { id: "1", ncm: "01012100", cstIbsCbs: "000", cClassTrib: "000001" },
+    rtcCatalog: syntheticRtcInput,
+    ncmCatalog: ncmCat,
+    conflictingRules: true,
+  });
+  assert.equal(conflict.classificacao, "conflito_referencias");
+
+  const noSource = evaluateReformaAudit({
+    product: { id: "1", ncm: "01012100", cstIbsCbs: "000", cClassTrib: "000001" },
+    rtcCatalog: null,
+    ncmCatalog: ncmCat,
+  });
+  assert.equal(noSource.classificacao, "fonte_indisponivel");
+
+  const ok = evaluateReformaAudit({
+    product: { id: "1", ncm: "01012100", cstIbsCbs: "000", cClassTrib: "000001" },
+    rtcCatalog: syntheticRtcInput,
+    ncmCatalog: ncmCat,
+    referenceDate: "2026-12-09",
+  });
+  assert.equal(ok.classificacao, "sem_divergencias_campos_avaliados");
+  assert.equal(ok.autorizaEscritaAnsg, false);
+});

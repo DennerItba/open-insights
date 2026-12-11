@@ -1,5 +1,18 @@
 {
-  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts", "eslint.config.js"],
+  "include": [
+    "src/main.tsx",
+    "src/components/fiscal/app-shell.tsx",
+    "src/components/fiscal/modules.ts",
+    "src/components/fiscal/reference-workspace.tsx",
+    "src/components/fiscal/views/**/*.tsx",
+    "src/components/ui/**/*.tsx",
+    "src/lib/utils.ts",
+    "src/services/local-api.ts",
+    "src/services/fiscal-reference.ts",
+    "src/services/fiscal-classification.ts",
+    "src/services/fiscal-dashboard.ts",
+    "vite.config.ts"
+  ],
   "compilerOptions": {
     "target": "ES2022",
     "jsx": "react-jsx",

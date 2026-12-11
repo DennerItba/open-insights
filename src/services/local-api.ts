@@ -1,0 +1,1086 @@
+export type HealthInfo = {
+  ok: boolean;
+  app: string;
+  subtitle: string;
+  slogan: string;
+  version: string;
+  commit: string;
+  ansgWriteEnabled: boolean;
+  configured: boolean;
+  connected: boolean;
+  companyRazaoSocial: string;
+  companyCnpj: string;
+  companyName: string;
+  companyId: string;
+  ncmAvailable: boolean;
+};
+
+export type LocalSession = {
+  operatorName: string;
+  role: "administrador" | "analista_fiscal" | "aprovador_fiscal" | "operador_autorizado" | "auditor";
+  roleLabel?: string;
+  permissions: {
+    readAnsg: boolean;
+    syncOfficialTables: boolean;
+    runAudit: boolean;
+    createProposal?: boolean;
+    approveProposal?: boolean;
+    executeUpdate?: boolean;
+    requestRevert?: boolean;
+    configureConnection: boolean;
+    manageUsers?: boolean;
+    viewHistory?: boolean;
+    exportReports?: boolean;
+    writeAnsg: boolean;
+  };
+  ansgWritePolicy: string;
+};
+
+export type ConnectionConfig = {
+  host: string;
+  port: number;
+  database: string;
+  user: string;
+  sslMode: "disable" | "prefer" | "require";
+  companyId: string;
+  companyName: string;
+  companyCnpj: string;
+  updatedAt: string | null;
+  hasSavedPassword: boolean;
+};
+
+export type AnsgCompany = {
+  id: string;
+  razao: string;
+  fantasia: string;
+  nome: string;
+  cnpj: string;
+  crt: number | null;
+};
+
+export type TestConnectionResult = {
+  ok: boolean;
+  readOnlyVerified: boolean;
+  database: string;
+  serverVersion: string;
+  privilegedLogin: boolean;
+  companies: AnsgCompany[];
+};
+
+export type AnsgDashboardData = {
+  empresa: {
+    id: string;
+    razao: string;
+    fantasia: string;
+    cnpj: string;
+    crt: number | null;
+  };
+  indicadores: {
+    totalAtivos: number;
+    comNcm: number;
+    semNcm: number;
+    comEan: number;
+    semEan: number;
+    comCest: number;
+    semCest: number;
+    comIbsCbs: number;
+    semIbsCbs: number;
+    totalGrades: number;
+  };
+};
+
+export type ProductDivergence = {
+  campo: string;
+  severidade: "alta" | "media" | "baixa";
+  mensagem: string;
+};
+
+export type AnsgProduct = {
+  id: string;
+  descricao: string;
+  cdAuxiliar: string;
+  ean: string;
+  eans?: string[];
+  situacao: string;
+  ncm: string;
+  ncmDescricaoErp: string;
+  ncmValidaErp: boolean;
+  ncmOficial: {
+    code: string;
+    description: string;
+    validFrom: string;
+    validTo: string;
+    act: string;
+  } | null;
+  ncmStatus: "ausente" | "formato_invalido" | "nao_verificado" | "consta_na_referencia" | "nao_consta_na_referencia";
+  cest: string;
+  cestDescricao: string;
+  gradeId: string;
+  gradeSigla: string;
+  gradeDescricao: string;
+  cstIbsCbs: string;
+  cClassTrib: string;
+  gtinStatus: string;
+  rtcStatus: string;
+  divergencias: ProductDivergence[];
+  autorizaEscrita: false;
+};
+
+export type ProductSearchResult = {
+  total: number;
+  page: number;
+  pageSize: number;
+  items: AnsgProduct[];
+};
+
+export type NcmStatus = {
+  available: boolean;
+  sha256?: string;
+  source: string;
+  checkedAt?: string;
+  count?: number;
+  published?: string;
+  act?: string;
+  ageHours?: number;
+  error?: string;
+};
+
+export type NcmSearchResult = {
+  snapshot: {
+    sha256: string;
+    checkedAt: string;
+    count: number;
+    source: string;
+  };
+  published: string;
+  act: string;
+  results: Array<{
+    code: string;
+    description: string;
+    validFrom: string;
+    validTo: string;
+    act: string;
+  }>;
+};
+
+export type AuditLogEntry = {
+  id: string;
+  timestamp: string;
+  level: string;
+  category: string;
+  action: string;
+  status: string;
+  actor: string;
+  message: string;
+  meta?: Record<string, unknown>;
+};
+
+export type AuditBatchResult = {
+  schemaVersion: number;
+  reference: {
+    sha256: string;
+    checkedAt: string;
+    count: number;
+    published: string;
+    act: string;
+  };
+  notice: string;
+  total: number;
+  totalEmpresa: number;
+  page: number;
+  pageSize: number;
+  rows: Array<{
+    id: string;
+    description: string;
+    cadastro: { ncm: string; gtin: string; cest: string; cst: string; cClassTrib: string };
+    ncm: { status: string; reference: { code: string; description: string; validFrom: string; validTo: string; act: string } | null };
+    cest: { status: string };
+    gtin: { status: string; identidade_confirmada: boolean };
+    rtc: { status: string; enquadramento_confirmado: boolean };
+    decisao: string;
+    autoriza_escrita: false;
+  }>;
+};
+
+function getConnectorBaseUrl(): string {
+  try {
+    const saved = window.localStorage.getItem("wdtech.connector.url");
+    if (saved && /^https?:\/\//i.test(saved.trim())) {
+      return saved.trim().replace(/\/+$/, "");
+    }
+  } catch {
+    // ignore
+  }
+  const envUrl = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.["VITE_CONNECTOR_URL"];
+  return envUrl ? envUrl.trim().replace(/\/+$/, "") : "";
+}
+
+function getConnectorToken(): string {
+  try {
+    return (window.localStorage.getItem("wdtech.connector.token") || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const base = getConnectorBaseUrl();
+  const fullUrl = base && url.startsWith("/") ? `${base}${url}` : url;
+  const token = getConnectorToken();
+  const res = await fetch(fullUrl, {
+    ...init,
+    credentials: "include",
+    cache: "no-store",
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { "x-wdtech-connector-token": token } : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
+  const body = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  if (!res.ok) {
+    throw new Error(body.error || `Falha na requisição (HTTP ${res.status}).`);
+  }
+  return body as T;
+}
+
+export type OfficialSourceStatus = {
+  id: string;
+  name: string;
+  authority: string;
+  url: string;
+  format: string;
+  access: string;
+  integrated: boolean;
+  availability: "disponivel" | "indisponivel" | "requer_credenciamento" | "sem_api_publica";
+  httpStatus: number | null;
+  latencyMs: number | null;
+  checkedAt: string;
+  notes: string;
+  error?: string;
+};
+
+export type NcmHierarchyNode = {
+  code: string;
+  formatted: string;
+  level: string;
+  description: string;
+  validFrom: string;
+  validTo: string;
+  act: string;
+};
+
+export type NcmVersionItem = {
+  sha256: string;
+  active: boolean;
+  published: string;
+  act: string;
+  count: number;
+  sizeBytes: number;
+  savedAt: string;
+};
+
+export type MitAnalysisResult = {
+  produto: {
+    id: string;
+    descricao: string;
+    ean: string;
+    marca: string;
+    fabricante: string;
+    unidade: string;
+    ncmAtual: string;
+    cestAtual: string;
+    cstAtual: string;
+    csosnAtual: string;
+    cstIbsCbsAtual: string;
+    cClassTribAtual: string;
+  };
+  referenceDate: string;
+  classificacao:
+    | "referencia_oficial_localizada"
+    | "divergencia_identificada"
+    | "cadastro_incompleto"
+    | "multiplos_enquadramentos"
+    | "fonte_indisponivel"
+    | "revisao_especializada"
+    | "validada_regra_aprovada";
+  classificacaoLabel: string;
+  ncmOficial: { code: string; description: string; validFrom: string; validTo: string; act: string } | null;
+  ncmHierarchy: NcmHierarchyNode[];
+  ncmCandidatesByDescription: Array<{ code: string; description: string; validFrom: string; validTo: string; act: string }>;
+  ncmSnapshot: { sha256: string; checkedAt: string; count: number } | null;
+  gtin: { raw: string; status: string; type: string | null; validCheckDigit: boolean; identityConfirmed: boolean; note: string };
+  cest: {
+    ncm: string;
+    candidates: Array<{
+      cest: string;
+      formatted: string;
+      segmentCode: string;
+      segmentName: string;
+      description: string;
+      act: string;
+      source: string;
+    }>;
+    multipleMatches: boolean;
+    legalNotice: string;
+  };
+  ibsCbs: {
+    cstIbsCbs: string;
+    cClassTrib: string;
+    ibsEstadual: { aliquota: number | null; status: string };
+    ibsMunicipal: { aliquota: number | null; status: string };
+    cbs: { aliquota: number | null; status: string };
+    reducaoAliquota: { ibsPercentual: number | null; cbsPercentual: number | null; fundamento: string | null };
+    aliquotaZero: boolean | null;
+    imunidade: boolean | null;
+    suspensao: boolean | null;
+    diferimento: boolean | null;
+    creditoPresumido: boolean | null;
+    regimeDiferenciado: string | null;
+    impostoSeletivo: { aplicavel: boolean | null; fundamento: string | null };
+    aviso: string;
+  };
+  comparativo: Array<{
+    campo: string;
+    atualAnsg: string;
+    encontrado: string;
+    divergencia: string;
+    fundamentoLegal: string;
+    fonteOficial: string;
+    vigencia: string;
+    situacaoValidacao: string;
+  }>;
+  matchedProducts?: Array<{ id: string; descricao: string; ean: string; ncm: string; cest: string }>;
+  contextoEmpresa?: {
+    cnpj: string;
+    razaoSocial: string;
+    uf: string;
+    municipio: string;
+    regimeTributario: string;
+    cnaePrincipal: { codigo: string; descricao: string } | null;
+    cnaesSecundariosCount: number;
+    aviso: string;
+  } | null;
+  autorizaEscritaAnsg: false;
+  avisoConformidade: string;
+};
+
+export type MassAuditJobView = {
+  id: string;
+  companyId: string;
+  status: "running" | "completed" | "cancelled" | "failed";
+  startedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+  progress: number;
+  reference: { sha256: string; checkedAt: string; count: number; published: string; act: string } | null;
+  metrics: {
+    totalProdutos: number;
+    produtosAnalisados: number;
+    semNcm: number;
+    ncmFormatoInvalido: number;
+    ncmNaoLocalizado: number;
+    eanInvalido: number;
+    cestPendente: number;
+    classificacaoInsuficiente: number;
+    divergenciasIdentificadas: number;
+    aguardandoRevisao: number;
+  };
+  filteredTotal: number;
+  page: number;
+  pageSize: number;
+  items: Array<{
+    id: string;
+    descricao: string;
+    ean: string;
+    ncm: string;
+    ncmOficialDesc: string;
+    cest: string;
+    status: string;
+    flags: string[];
+  }>;
+};
+
+export type ReformaOverview = {
+  legalBase: Array<{
+    id: string;
+    norma: string;
+    publicacao: string;
+    vigencia: string;
+    orgao: string;
+    url: string;
+    resumo: string;
+  }>;
+  schedule: Array<{
+    periodo: string;
+    startYear: number;
+    endYear: number;
+    fase: string;
+    tipoAliquota: string;
+    cbsTestePercentual: number | null;
+    ibsEstadualTestePercentual: number | null;
+    ibsMunicipalTestePercentual: number | null;
+    icmsIssReducaoPercentual: number;
+    pisCofinsExtinto: boolean;
+    impostoSeletivoAtivo: boolean;
+    regras: string;
+  }>;
+  treatments: Array<{
+    id: string;
+    nome: string;
+    cstTipico: string;
+    fundamento: string;
+    condicoes: string;
+    excecoes: string;
+  }>;
+  segments: Array<{
+    id: string;
+    nome: string;
+    anexos: string[];
+    alerta: string;
+  }>;
+  regimes: Array<{
+    id: string;
+    nome: string;
+    recolheIbsCbsForaDas: boolean;
+    observacao: string;
+  }>;
+  rtcStatus: {
+    available: boolean;
+    sha256?: string;
+    source?: string;
+    version?: string;
+    publishedAt?: string;
+    checkedAt?: string;
+    cstCount: number;
+    cClassTribCount: number;
+    totalCount: number;
+    message?: string;
+  };
+};
+
+export type TaxSimulationResult = {
+  bloqueado: boolean;
+  pendencias: string[];
+  referenceDate: string;
+  stage: ReformaOverview["schedule"][number];
+  regime: ReformaOverview["regimes"][number];
+  cstIbsCbs: string;
+  cClassTrib: string;
+  fundamentoLegal: string;
+  avisoSimulacao?: string;
+  resultado: {
+    valorBruto: string;
+    desconto: string;
+    acrescimos: string;
+    baseCalculo: string;
+    aliquotaEfetivaIbsEstadual: string;
+    aliquotaEfetivaIbsMunicipal: string;
+    aliquotaEfetivaCbs: string;
+    valorIbsEstadual: string;
+    valorIbsMunicipal: string;
+    valorCbs: string;
+    valorDiferido: string;
+    valorCreditoPresumido: string;
+    totalTributosIbsCbs: string;
+    valorTotalComTributos: string;
+  } | null;
+};
+
+export type AnsgCatalogMap = {
+  database: string;
+  inspectedAt: string;
+  readOnly: boolean;
+  totalColumnsMapped: number;
+  totalTriggersFound: number;
+  domains: Array<{
+    domain: string;
+    availableInAnsg: boolean;
+    matchedCount: number;
+    sampleFields: Array<{ table: string; column: string; type: string }>;
+  }>;
+  missingDomains: string[];
+  notice: string;
+};
+
+export type CentralSummary = {
+  tables: {
+    totalMonitoradas: number;
+    operacionais: number;
+    atualizadas: number;
+    pendentes: number;
+    rows: Array<{
+      id: string;
+      nome: string;
+      fonte: string;
+      url: string;
+      tipo: string;
+      tributo: string;
+      frequenciaPadrao: string;
+      versaoAtual: string;
+      ultimaConsulta: string | null;
+      ultimaAtualizacao: string | null;
+      quantidadeRegistros: number;
+      sha256: string | null;
+      situacao: string;
+      operacional: boolean;
+    }>;
+  };
+  updateConfig: {
+    autoUpdateEnabled: boolean;
+    dailyTime: string;
+    checkOnStartup: boolean;
+    runWithWindows: boolean;
+    timeoutMs: number;
+    notificationsEnabled: boolean;
+    retentionPolicy: string;
+    dataDir: string;
+    enabledSources: string[];
+    lastRunAt: string | null;
+    nextRunAt: string | null;
+  };
+  notificationsUnread: number;
+  normativasTotal: number;
+  normativasAguardandoRevisao: number;
+};
+
+export type UpdateRunView = {
+  id: string;
+  status: "running" | "completed" | "completed_with_errors" | "cancelled";
+  startedAt: string;
+  finishedAt: string | null;
+  totalSteps: number;
+  completedSteps: number;
+  progress: number;
+  currentTarget: string | null;
+  results: Array<{ target: string; status: string; count: number; detail: string; durationMs: number }>;
+};
+
+export type NotificationItem = {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  priority: "alta" | "media" | "baixa";
+  tributo: string;
+  companyId: string;
+  read: boolean;
+  createdAt: string;
+};
+
+export type DigitalLibraryItem = {
+  id: string;
+  tipo: string;
+  norma: string;
+  orgao: string;
+  publicacao: string;
+  vigencia: string;
+  vigenciaEstado: string;
+  tributo: string;
+  url: string | null;
+  resumo: string;
+  ncms: string[];
+  cests: string[];
+  sha256?: string;
+  revisaoHumanaObrigatoria: boolean;
+};
+
+export type FiscalProposal = {
+  id: string;
+  companyId: string;
+  productId: string;
+  productDescription: string;
+  ean: string;
+  changes: Array<{ field: string; table: string; beforeValue: string; afterValue: string }>;
+  sharedGroupImpact: string[];
+  legalBasis: string;
+  source: string;
+  ruleVersion: string;
+  effectiveDate: string;
+  status: string;
+  proposalHash: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  approval: { approvalId: string; approvedBy: string; approvedAt: string; boundProposalHash: string } | null;
+  rejectionReason: string | null;
+  executionId: string | null;
+};
+
+export type BackupRecordView = {
+  executionId: string;
+  companyId: string;
+  approvalId: string;
+  actor: string;
+  legalBasis: string;
+  ruleVersion: string;
+  operationType: string;
+  createdAt: string;
+  recordCount: number;
+  sha256: string;
+  integrityValid: boolean;
+};
+
+export type SystemDiagnostics = {
+  checkedAt: string;
+  appVersion: string;
+  mitVersion: string;
+  auxiliaryDbVersion: string;
+  commit: string;
+  backendStatus: string;
+  writeMode: string;
+  erpWriteEnabled: boolean;
+  connection: {
+    host: string;
+    port: number;
+    database: string;
+    user: string;
+    hasSavedPassword: boolean;
+    companyId: string;
+    companyName: string;
+  };
+  session: {
+    operatorName: string;
+    role: string;
+    roleLabel: string;
+    permissions: Record<string, boolean | string>;
+  };
+  disk: { ok: boolean; freeMB: number | null; totalMB: number | null };
+  backups: { total: number; corrupted: number };
+  tables: { totalMonitoradas: number; operacionais: number; atualizadas: number; ncmCount: number; rtcCount: number };
+  sources: { total: number; available: number; unavailable: number };
+  lastUpdateAt: string | null;
+  nextUpdateAt: string | null;
+  recentErrors: Array<{ id: string; timestamp: string; action: string; message: string }>;
+  checks: Array<{ id: string; label: string; ok: boolean; detail: string }>;
+  overallHealthy: boolean;
+};
+
+export const localApi = {
+  health: () => requestJson<HealthInfo>("/api/health"),
+  getSession: () => requestJson<LocalSession>("/api/session"),
+  saveSession: (payload: { operatorName: string; role: LocalSession["role"] }) =>
+    requestJson<LocalSession>("/api/session", { method: "POST", body: JSON.stringify(payload) }),
+  getConfig: () => requestJson<ConnectionConfig>("/api/config"),
+  testAnsg: (payload: {
+    host: string;
+    port: number;
+    database: string;
+    user: string;
+    password?: string;
+    useSavedPassword?: boolean;
+    sslMode?: string;
+  }) => requestJson<TestConnectionResult>("/api/ansg/test", { method: "POST", body: JSON.stringify(payload) }),
+  saveConfig: (payload: {
+    host: string;
+    port: number;
+    database: string;
+    user: string;
+    password?: string;
+    sslMode?: string;
+    companyId: string;
+    companyName: string;
+    companyCnpj?: string;
+  }) => requestJson<{ ok: boolean; config: ConnectionConfig }>("/api/config/save", { method: "POST", body: JSON.stringify(payload) }),
+  getDashboard: () => requestJson<AnsgDashboardData>("/api/ansg/dashboard"),
+  searchProducts: (params: { q?: string; filter?: string; page?: number; pageSize?: number }) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    if (params.filter) qs.set("filter", params.filter);
+    if (params.page) qs.set("page", String(params.page));
+    if (params.pageSize) qs.set("pageSize", String(params.pageSize));
+    return requestJson<ProductSearchResult>(`/api/ansg/products?${qs.toString()}`);
+  },
+  getProductDetail: (id: string) => requestJson<AnsgProduct>(`/api/ansg/products/${encodeURIComponent(id)}`),
+  searchCest: (q = "") => requestJson<{ items: Array<{ id: string; codigo: string; descricao: string }> }>(`/api/ansg/cest?q=${encodeURIComponent(q)}`),
+  searchIbsCbs: (q = "", cst = "") =>
+    requestJson<{
+      available: boolean;
+      csts: Array<{ id: string; cst: string; descricao: string; tributado: boolean; reducao: boolean; diferimento: boolean }>;
+      classtribs: Array<{
+        id: string;
+        cst: string;
+        classtrib: string;
+        nome: string;
+        descricao: string;
+        lc214: string;
+        reducaoIbs: number | null;
+        reducaoCbs: number | null;
+        inicioVigencia: string | null;
+        fimVigencia: string | null;
+      }>;
+    }>(`/api/ansg/ibscbs?q=${encodeURIComponent(q)}&cst=${encodeURIComponent(cst)}`),
+  getNcmStatus: () => requestJson<NcmStatus>("/api/fiscal/ncm/status"),
+  syncNcm: () => requestJson<{ ok: boolean; snapshot: NcmSearchResult["snapshot"]; published: string; act: string }>("/api/fiscal/ncm/sync", { method: "POST" }),
+  searchNcm: (q: string, limit = 50) =>
+    requestJson<NcmSearchResult>(`/api/fiscal/ncm/search?q=${encodeURIComponent(q)}&limit=${limit}`),
+  runAuditBatch: (payload: { q?: string; filter?: string; page?: number; pageSize?: number }) =>
+    requestJson<AuditBatchResult>("/api/fiscal/audit/batch", { method: "POST", body: JSON.stringify(payload) }),
+  getLogs: (limit = 100) => requestJson<{ logs: AuditLogEntry[] }>(`/api/logs?limit=${limit}`),
+  getOfficialSources: (refresh = false) =>
+    requestJson<{ checkedAt: string; cached: boolean; sources: OfficialSourceStatus[] }>(
+      `/api/sources${refresh ? "?refresh=1" : ""}`,
+    ),
+  getNcmHierarchy: (code: string) =>
+    requestJson<{ code: string; levels: NcmHierarchyNode[] }>(`/api/fiscal/ncm/hierarchy?code=${encodeURIComponent(code)}`),
+  getNcmVersions: () => requestJson<{ versions: NcmVersionItem[] }>("/api/fiscal/ncm/versions"),
+  diffNcmVersions: (base: string, target: string) =>
+    requestJson<{
+      summary: { added: number; removed: number; changed: number };
+      notice: string;
+      added: Array<{ code: string; description: string }>;
+      removed: Array<{ code: string; description: string }>;
+      changed: Array<{ code: string; before: { description: string }; after: { description: string } }>;
+    }>(`/api/fiscal/ncm/diff?base=${encodeURIComponent(base)}&target=${encodeURIComponent(target)}`),
+  lookupCest: (ncm: string) =>
+    requestJson<{
+      ncm: string;
+      candidates: MitAnalysisResult["cest"]["candidates"];
+      multipleMatches: boolean;
+      legalNotice: string;
+      segments: Record<string, string>;
+      localCatalog: { count: number; act: string; importedAt: string; sha256: string } | null;
+    }>(`/api/fiscal/cest/lookup?ncm=${encodeURIComponent(ncm)}`),
+  analyzeMit: (payload: { query?: string; product?: Record<string, unknown>; referenceDate?: string }) =>
+    requestJson<MitAnalysisResult>("/api/mit/analyze", { method: "POST", body: JSON.stringify(payload) }),
+  startMassAudit: () => requestJson<{ id: string; status: string; companyId: string }>("/api/audit/jobs", { method: "POST" }),
+  getMassAuditJob: (id: string, params: { filter?: string; q?: string; page?: number; pageSize?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.filter) qs.set("filter", params.filter);
+    if (params.q) qs.set("q", params.q);
+    if (params.page) qs.set("page", String(params.page));
+    if (params.pageSize) qs.set("pageSize", String(params.pageSize));
+    return requestJson<MassAuditJobView>(`/api/audit/jobs/${encodeURIComponent(id)}?${qs.toString()}`);
+  },
+  cancelMassAuditJob: (id: string) =>
+    requestJson<{ id: string; status: string }>(`/api/audit/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  getLatestMassAudit: (params: { filter?: string; q?: string; page?: number; pageSize?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.filter) qs.set("filter", params.filter);
+    if (params.q) qs.set("q", params.q);
+    if (params.page) qs.set("page", String(params.page));
+    if (params.pageSize) qs.set("pageSize", String(params.pageSize));
+    return requestJson<{ available: boolean; job: MassAuditJobView | null }>(`/api/audit/latest?${qs.toString()}`);
+  },
+  getReformaOverview: () => requestJson<ReformaOverview>("/api/reforma/overview"),
+  syncRtcFromAnsg: () =>
+    requestJson<{ ok: boolean; snapshot: ReformaOverview["rtcStatus"] }>("/api/rtc/sync-ansg", { method: "POST" }),
+  importRtcJson: (payload: Record<string, unknown>) =>
+    requestJson<{ ok: boolean; snapshot: ReformaOverview["rtcStatus"] }>("/api/rtc/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  simulateReforma: (payload: Record<string, unknown>) =>
+    requestJson<TaxSimulationResult>("/api/reforma/simulate", { method: "POST", body: JSON.stringify(payload) }),
+  getAnsgCatalog: () => requestJson<AnsgCatalogMap>("/api/ansg/catalog"),
+  getCentralSummary: () => requestJson<CentralSummary>("/api/central/summary"),
+  saveUpdateConfig: (payload: Record<string, unknown>) =>
+    requestJson<CentralSummary["updateConfig"]>("/api/central/update-config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  startCentralUpdate: (targets?: string[]) =>
+    requestJson<{ id: string; status: string; totalSteps: number }>("/api/central/update/run", {
+      method: "POST",
+      body: JSON.stringify({ targets }),
+    }),
+  getCentralUpdateRun: (id: string) => requestJson<UpdateRunView>(`/api/central/update/${encodeURIComponent(id)}`),
+  cancelCentralUpdateRun: (id: string) =>
+    requestJson<UpdateRunView>(`/api/central/update/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  syncIbge: () =>
+    requestJson<{ ok: boolean; snapshot: { count: number; version: string; sha256: string } }>("/api/central/ibge/sync", {
+      method: "POST",
+    }),
+  getNotifications: (unreadOnly = false) =>
+    requestJson<{ total: number; unreadCount: number; items: NotificationItem[] }>(
+      `/api/notifications${unreadOnly ? "?unreadOnly=1" : ""}`,
+    ),
+  markNotificationsRead: (id = "ALL") =>
+    requestJson<{ ok: boolean }>("/api/notifications/read", { method: "POST", body: JSON.stringify({ id }) }),
+  searchLibrary: (params: { q?: string; ncm?: string; vigenciaEstado?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    if (params.ncm) qs.set("ncm", params.ncm);
+    if (params.vigenciaEstado) qs.set("vigenciaEstado", params.vigenciaEstado);
+    return requestJson<{ total: number; items: DigitalLibraryItem[] }>(`/api/library?${qs.toString()}`);
+  },
+  processNormative: (payload: { fileName: string; format: string; content: string }) =>
+    requestJson<{
+      id: string;
+      normaIdentificada: string;
+      ncms: string[];
+      artigos: string[];
+      vigenciaEstado: string;
+      sha256: string;
+    }>("/api/library/process", { method: "POST", body: JSON.stringify(payload) }),
+  getProposals: (status = "todos") =>
+    requestJson<{
+      total: number;
+      counts: Record<string, number>;
+      items: FiscalProposal[];
+      erpWriteEnabled: boolean;
+      canCurrentUserExecute?: boolean;
+      blockReasons?: string[];
+    }>(`/api/proposals?status=${encodeURIComponent(status)}`),
+  createProposal: (payload: Record<string, unknown>) =>
+    requestJson<FiscalProposal>("/api/proposals", { method: "POST", body: JSON.stringify(payload) }),
+  approveProposal: (id: string) =>
+    requestJson<FiscalProposal>(`/api/proposals/${encodeURIComponent(id)}/approve`, { method: "POST" }),
+  rejectProposal: (id: string, reason: string) =>
+    requestJson<FiscalProposal>(`/api/proposals/${encodeURIComponent(id)}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  simulateProposal: (id: string) =>
+    requestJson<{ ok: boolean; dryRun: boolean; message: string; erpWriteEnabled: boolean }>(
+      `/api/proposals/${encodeURIComponent(id)}/simulate`,
+      { method: "POST" },
+    ),
+  applyProposal: (id: string) =>
+    requestJson<{ ok: boolean; executionId?: string; message?: string }>(
+      `/api/proposals/${encodeURIComponent(id)}/apply`,
+      { method: "POST" },
+    ),
+  getBackups: () =>
+    requestJson<{
+      backups: BackupRecordView[];
+      erpWriteEnabled: boolean;
+      canCurrentUserExecute?: boolean;
+      blockReasons?: string[];
+    }>("/api/backups"),
+  simulateRevert: (executionId: string) =>
+    requestJson<{ ok: boolean; dryRun: boolean; conflicts?: unknown[]; message?: string }>(
+      `/api/revert/${encodeURIComponent(executionId)}/simulate`,
+      { method: "POST" },
+    ),
+  applyRevert: (executionId: string) =>
+    requestJson<{ ok: boolean; dryRun: boolean; message?: string }>(
+      `/api/revert/${encodeURIComponent(executionId)}/apply`,
+      { method: "POST" },
+    ),
+  getDiagnostics: (checkSources = false) =>
+    requestJson<SystemDiagnostics>(`/api/diagnostics${checkSources ? "?sources=1" : ""}`),
+  getWritePolicy: () => requestJson<WritePolicyStatus>("/api/write-policy"),
+  verifyPgBackup: (forceNew = false) =>
+    requestJson<PgBackupVerification>("/api/write-policy/verify-backup", {
+      method: "POST",
+      body: JSON.stringify({ forceNew }),
+    }),
+  enableWritePolicy: () =>
+    requestJson<{ ok: boolean; policy: WritePolicyStatus["policy"]; identity: WritePolicyStatus["liveIdentity"] }>(
+      "/api/write-policy/enable",
+      { method: "POST" },
+    ),
+  disableWritePolicy: () =>
+    requestJson<{ ok: boolean; policy: WritePolicyStatus["policy"] }>("/api/write-policy/disable", {
+      method: "POST",
+    }),
+  getCompanyProfile: () =>
+    requestJson<{ available: boolean; profile: CompanyFiscalProfile | null }>("/api/company/profile"),
+  syncCompanyProfile: () =>
+    requestJson<{ ok: boolean; profile: CompanyFiscalProfile }>("/api/company/profile/sync", { method: "POST" }),
+  searchCnae: (q: string, limit = 20) =>
+    requestJson<CnaeSearchResponse>(`/api/cnae/search?q=${encodeURIComponent(q)}&limit=${limit}`),
+  getAuthMe: () => requestJson<AuthMeResponse>("/api/auth/me"),
+  login: (username: string, password: string) =>
+    requestJson<{ ok: boolean; user: AuthUser }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  bootstrapAdmin: (payload: { username: string; displayName: string; password: string }) =>
+    requestJson<{ ok: boolean; user: AuthUser }>("/api/auth/bootstrap", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  changeOwnPassword: (currentPassword: string, newPassword: string) =>
+    requestJson<{ ok: boolean; user: AuthUser }>("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  logout: () => requestJson<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+  listAuthUsers: () => requestJson<{ users: AuthUserSummary[] }>("/api/auth/users"),
+  createAuthUser: (payload: { username: string; displayName: string; password: string; role: LocalSession["role"] }) =>
+    requestJson<{ ok: boolean; user: AuthUserSummary }>("/api/auth/users", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateAuthUser: (
+    userId: string,
+    payload: { displayName?: string; role?: LocalSession["role"]; active?: boolean; newPassword?: string },
+  ) =>
+    requestJson<{ ok: boolean; user: AuthUserSummary }>(`/api/auth/users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  getRemoteAccess: () => requestJson<RemoteAccessStatus>("/api/remote-access"),
+  saveRemoteAccessConfig: (payload: { lanAccessEnabled?: boolean; requireAuth?: boolean; autoStartWindows?: boolean }) =>
+    requestJson<{ ok: boolean; config: RemoteAccessStatus["config"]; autoStart: RemoteAccessStatus["autoStart"] }>(
+      "/api/remote-access/config",
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  startExternalTunnel: () =>
+    requestJson<{ ok: boolean; tunnel: RemoteAccessStatus["tunnel"] }>("/api/remote-access/tunnel/start", {
+      method: "POST",
+    }),
+  stopExternalTunnel: () =>
+    requestJson<{ ok: boolean; tunnel: RemoteAccessStatus["tunnel"] }>("/api/remote-access/tunnel/stop", {
+      method: "POST",
+    }),
+  getConnectorIdentity: () =>
+    requestJson<{
+      installationId: string;
+      connectorLabel: string;
+      connectorTokenPreview: string;
+      allowedOrigins: string[];
+      createdAt: string;
+    }>("/api/connector/identity"),
+  rotateConnectorToken: () =>
+    requestJson<{ ok: boolean; installationId: string; connectorToken: string; connectorTokenPreview: string }>(
+      "/api/connector/rotate-token",
+      { method: "POST" },
+    ),
+};
+
+export type AuthUser = {
+  id: string;
+  username: string;
+  displayName: string;
+  role: LocalSession["role"];
+  roleLabel: string;
+  permissions: LocalSession["permissions"];
+  mustChangePassword: boolean;
+};
+
+export type AuthUserSummary = {
+  id: string;
+  username: string;
+  displayName: string;
+  role: LocalSession["role"];
+  roleLabel: string;
+  active: boolean;
+  mustChangePassword?: boolean;
+};
+
+export type AuthMeResponse = {
+  authenticated: boolean;
+  requireAuth: boolean;
+  needsBootstrap?: boolean;
+  hasPendingPasswordChange?: boolean;
+  externalAccessAllowed?: boolean;
+  externalAccessBlockedReason?: string | null;
+  isRemoteRequest: boolean;
+  viaTunnel: boolean;
+  user: AuthUser | null;
+};
+
+export type RemoteAccessStatus = {
+  config: {
+    lanAccessEnabled: boolean;
+    requireAuth: boolean;
+    externalTunnelEnabled: boolean;
+    autoStartWindows: boolean;
+    updatedAt: string | null;
+  };
+  network: {
+    localhostUrl: string;
+    primaryLanUrl: string | null;
+    lan: Array<{ interface: string; ip: string; url: string }>;
+  };
+  tunnel: {
+    status: "stopped" | "starting" | "running" | "error";
+    publicUrl: string | null;
+    startedAt: string | null;
+    lastError: string | null;
+  };
+  cloudflaredAvailable: boolean;
+  autoStart: { supported: boolean; enabled: boolean };
+  activeSessions: number;
+  externalAccessAllowed?: boolean;
+  externalAccessBlockedReason?: string | null;
+};
+
+export type CompanyCnaeItem = {
+  codigo: string;
+  codigoFormatado: string;
+  descricao: string;
+  descricaoOficialIbge?: string;
+  secao?: string | null;
+  divisao?: string | null;
+  grupo?: string | null;
+  classe?: string | null;
+};
+
+export type CompanyFiscalProfile = {
+  companyId: string;
+  updatedAt: string;
+  cnpj: string;
+  cnpjFormatado: string;
+  razaoSocial: string;
+  nomeFantasia: string;
+  situacaoCadastral: string;
+  uf: string;
+  municipio: string;
+  codigoMunicipioIbge: string;
+  crtAnsg: string;
+  opcaoPeloSimples: boolean | null;
+  opcaoPeloMei: boolean | null;
+  regimeTributario: { codigo: string; descricao: string; origem: string };
+  cnaePrincipal: CompanyCnaeItem | null;
+  cnaesSecundarios: CompanyCnaeItem[];
+  fonteCnpj: string | null;
+  fonteIbgeCnae: string | null;
+  avisoSincronizacao: string | null;
+};
+
+export type CnaeSearchResponse = {
+  source: string;
+  fetchedAt: string;
+  totalCatalog: number;
+  totalMatches: number;
+  items: CompanyCnaeItem[];
+};
+
+export type WritePolicyStatus = {
+  policy: {
+    enabled: boolean;
+    authorizedFingerprint: string;
+    authorizedClusterId: string;
+    authorizedDatabase: string;
+    authorizedCompanyId: string;
+    enabledBy: string | null;
+    enabledAt: string | null;
+    verifiedBackupPath: string | null;
+    verifiedBackupAt: string | null;
+    verifiedBackupTocEntries: number;
+    updatedAt: string | null;
+  };
+  liveIdentity: {
+    host: string;
+    port: number;
+    database: string;
+    oid: string;
+    clusterId: string;
+    serverVersion: string;
+    fingerprint: string;
+  } | null;
+  latestBackup: {
+    fileName: string;
+    fullPath: string;
+    sizeMB: number;
+    mtime: string;
+  } | null;
+  identityMatches: boolean;
+  backupValid?: boolean;
+  effectiveWriteEnabled: boolean;
+  canCurrentUserExecute?: boolean;
+  blockReasons?: string[];
+};
+
+export type PgBackupVerification = {
+  ok: boolean;
+  dumpFile: string;
+  sizeMB: number;
+  mtime: string;
+  tocEntries: number;
+  restorableVerified: boolean;
+};

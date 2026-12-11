@@ -1,27 +1,20 @@
 # WDTECH Fiscal Manager
 
-A tecnologia em suas mãos.
+**Inteligência Tributária Nacional — A tecnologia em suas mãos.**
 
-This project was built with [Lovable](https://lovable.dev).
+Aplicação comercial independente para Windows, executada localmente em `http://127.0.0.1:3170`, integrada diretamente ao banco PostgreSQL ANSG em modo somente leitura (`ERP_WRITE_ENABLED=false` por padrão), com proteção de credenciais via Windows DPAPI e armazenamento auxiliar local em `%LOCALAPPDATA%\WDTECH\Fiscal`.
 
-## Build with Lovable
+## Execução Local
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/bc5e373f-b403-4e63-b100-142afa52b6ad).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
-
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
-
-```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+```powershell
+npm install
+npm run build
+npm start
 ```
+
+Ou utilize diretamente o inicializador gráfico `WDTECH-Fiscal-Manager.vbs` / instalador Windows `release\WDTECH-Fiscal-Manager-Setup-1.0.1.exe`.
+
+O instalador Windows oficial inclui o runtime Node.js 22.13.0 e as dependências do servidor; não exige Node.js previamente instalado no computador.
 
 ## Acervo fiscal: monitoramento e importação revisada
 
@@ -54,7 +47,7 @@ O comando consulta somente o endereço cadastrado, registra o último estado e c
 
 Cadastre versões por série, em ordem não decrescente de início de vigência. Para revogar, use um ato oficial distinto, `event: "revogacao"`, a última publicação em `previousVersion`, a data de efeito em `validFrom` e `validTo: null`. A revogação é acrescentada ao histórico e não modifica nem apaga a publicação original. O painel exibe metadados recentes por empresa, sujeitos à RLS, e os alertas na seção existente. Relatórios de vigência consolidada, normalização do conteúdo das tabelas oficiais e conectores específicos por formato são etapas separadas. Os bytes e os comprovantes não são expostos pelo painel.
 
-Execute `npm test` com Node.js 22.12+ para testar reimportação, conflitos de versão, revisão assinada, divergência de hash, revogação, rejeição de origem e deduplicação de alertas. Os testes do acervo usam rede e armazenamento simulados. Em um Supabase de homologação, valide adicionalmente a migração duas vezes, as permissões do login dedicado, a importação revisada com uma fonte oficial, o alerta no painel e o isolamento entre duas empresas antes de operar em produção.
+Execute `npm test` com Node.js 22.12+ para testar reimportação, conflitos de versão, revisão assinada, divergência de hash, revogação, rejeição de origem e deduplicação de alertas. Os testes do acervo usam rede e armazenamento simulados. Em um ambiente PostgreSQL de homologação, valide adicionalmente a migração duas vezes, as permissões do login dedicado, a importação revisada com uma fonte oficial, o alerta no painel e o isolamento entre duas empresas antes de operar em produção.
 
 ## Classificação e simulação fiscal
 
