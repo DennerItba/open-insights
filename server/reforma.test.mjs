@@ -194,3 +194,25 @@ test("Auditoria Reforma Tributária: regras conflitantes, fonte indisponível e 
   assert.equal(ok.classificacao, "sem_divergencias_campos_avaliados");
   assert.equal(ok.autorizaEscritaAnsg, false);
 });
+
+test("Regime fiscal por CRT, CNPJ e vigência: não presumir opção híbrida ou Lucro Real", async () => {
+  const { resolveFiscalRegime, validateFiscalConfirmation, selectiveTaxReview } = await import("./fiscal-regime.mjs");
+  const base = { crtAnsg: "1", cnpj: "12345678000190" };
+  assert.equal(resolveFiscalRegime(base, null, "2026-12-11").regime, "simples_nacional");
+  assert.equal(resolveFiscalRegime(base, null, "2027-01-01").regime, null);
+  assert.equal(resolveFiscalRegime({ ...base, crtAnsg: "3" }, null, "2027-01-01").regime, null);
+  const confirmation = validateFiscalConfirmation(base, { regime: "simples_nacional_regular_ibscbs", validFrom: "2027-01-01", validTo: "2027-06-30" });
+  assert.equal(resolveFiscalRegime(base, confirmation, "2027-03-01").regime, "simples_nacional_regular_ibscbs");
+  assert.equal(resolveFiscalRegime(base, confirmation, "2027-07-01").regime, null);
+  assert.equal(resolveFiscalRegime({ ...base, cnpj: "12345678000270" }, confirmation, "2027-03-01").regime, null);
+  assert.throws(() => validateFiscalConfirmation(base, { regime: "lucro_real", validFrom: "2027-01-01", validTo: "2027-06-30" }), /incompatível/);
+  assert.throws(() => validateFiscalConfirmation(base, { regime: "simples_nacional_regular_ibscbs", validFrom: "2026-12-01", validTo: "2027-06-30" }), /2027/);
+  assert.equal(selectiveTaxReview("2026-12-11","22021000").aplicavel, false);
+  assert.equal(selectiveTaxReview("2027-01-01","22021000").categoria, "bebidas_acucaradas");
+  assert.equal(selectiveTaxReview("2027-01-01","22021000").aplicavel, null);
+  assert.equal(selectiveTaxReview("2027-01-01","88026000").status, "ncm_nao_listado_no_anexo_xvii");
+  assert.equal(selectiveTaxReview("2027-01-01","39232190").status, "ncm_nao_listado_no_anexo_xvii");
+  const unknown = evaluateReformaAudit({ product: { id: "1", ncm: "01012100", cstIbsCbs: "000", cClassTrib: "000001" }, rtcCatalog: syntheticRtcInput, ncmCatalog: { entries: [{ code: "01012100" }] }, companyRegime: "nao_confirmado", referenceDate: "2027-01-01" });
+  assert.equal(unknown.regime.id, "nao_confirmado");
+  assert.ok(unknown.issues.some(i => i.campo === "Regime tributário"));
+});
