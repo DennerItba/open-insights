@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { localApi, type OfficialRtcInspection, type OfficialRtcCalculation, type OfficialRtcOperation } from "@/services/local-api";
 
-type Props = { ncm: string; cst: string; cClassTrib: string; referenceDate: string; initial?: OfficialRtcInspection | null };
+type Props = { ncm: string; cst: string; cClassTrib: string; referenceDate: string; initial?: OfficialRtcInspection | null | undefined };
 export function OfficialRtcPanel({ ncm, cst, cClassTrib, referenceDate, initial }: Props) {
   const status = useQuery({ queryKey:["local","official-rtc-status"], queryFn:localApi.getOfficialRtcStatus, retry:false });
   const [doc,setDoc] = useState<"55"|"65">("55");
@@ -14,7 +14,7 @@ export function OfficialRtcPanel({ ncm, cst, cClassTrib, referenceDate, initial 
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const [withIS,setWithIS] = useState(false);
-  const key=[ncm,cst,cClassTrib,referenceDate,doc,fields.cAtivSN,fields.anexos].join("|");
+  const key=[ncm,cst,cClassTrib,referenceDate,doc,fields["cAtivSN"],fields["anexos"]].join("|");
   const result=checked?.key===key?checked.result:null;
   const profile=useQuery({queryKey:["local","company-profile"],queryFn:localApi.getCompanyProfile});
   const engine=result?.engine || (profile.data?.profile?.fiscalContext?.regime==="simples_nacional"?"simples":null);
@@ -23,20 +23,20 @@ export function OfficialRtcPanel({ ncm, cst, cClassTrib, referenceDate, initial 
   }
   async function validate(){
     setBusy(true);setError("");setCalculation(null);
-    try { const inspected=await localApi.inspectOfficialRtc({ncm,cst,cClassTrib,referenceDate,documentType:doc,cAtivSN:fields.cAtivSN,anexos:fields.anexos}); setChecked({key,result:inspected}); }
+    try { const inspected=await localApi.inspectOfficialRtc({ncm,cst,cClassTrib,referenceDate,documentType:doc,cAtivSN:fields["cAtivSN"]||"",anexos:fields["anexos"]||""}); setChecked({key,result:inspected}); }
     catch(e){setError(e instanceof Error?e.message:"Falha na validação RFB.");setChecked(null);}
     finally{setBusy(false);}
   }
   async function calculate(){
     setBusy(true);setError("");setCalculation(null);
     try {
-      const payload:OfficialRtcOperation={ncm,cst,cClassTrib,referenceDate,documentType:doc,baseCalculo:fields.baseCalculo||"",
-        uf:fields.uf,municipio:fields.municipio,quantidade:fields.quantidade,unidade:fields.unidade,
-        cAtivSN:fields.cAtivSN,pIBSSN:fields.pIBSSN,pCBSSN:fields.pCBSSN,valorImpostoSeletivo:fields.valorImpostoSeletivo,
-        aliquotasNominais:{cbs:fields.cbs||"",ibsEstadual:fields.ibsUf||"",ibsMunicipal:fields.ibsMun||""}};
+      const payload:OfficialRtcOperation={ncm,cst,cClassTrib,referenceDate,documentType:doc,baseCalculo:fields["baseCalculo"]||"",
+        uf:fields["uf"]||"",municipio:fields["municipio"]||"",quantidade:fields["quantidade"]||"",unidade:fields["unidade"]||"",
+        cAtivSN:fields["cAtivSN"]||"",pIBSSN:fields["pIBSSN"]||"",pCBSSN:fields["pCBSSN"]||"",valorImpostoSeletivo:fields["valorImpostoSeletivo"]||"",
+        aliquotasNominais:{cbs:fields["cbs"]||"",ibsEstadual:fields["ibsUf"]||"",ibsMunicipal:fields["ibsMun"]||""}};
       if(withIS && engine==="regular"){
-        payload.impostoSeletivo={cst:fields.isCst||"",cClassTrib:fields.isClass||"",baseCalculo:fields.isBase||"",quantidade:fields.isQty||"",unidade:fields.isUnit||"",impostoInformado:fields.isValue||""};
-        payload.aliquotasNominais!.impostoSeletivo={adValorem:fields.isAdValorem,adRem:fields.isAdRem};
+        payload.impostoSeletivo={cst:fields["isCst"]||"",cClassTrib:fields["isClass"]||"",baseCalculo:fields["isBase"]||"",quantidade:fields["isQty"]||"",unidade:fields["isUnit"]||"",impostoInformado:fields["isValue"]||""};
+        payload.aliquotasNominais!.impostoSeletivo={adValorem:fields["isAdValorem"]||"",adRem:fields["isAdRem"]||""};
       }
       setCalculation(await localApi.calculateOfficialRtc(payload));
     }catch(e){setError(e instanceof Error?e.message:"Falha no cálculo RFB.");}
