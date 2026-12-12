@@ -109,14 +109,14 @@ export function OfficialRtcExtendedTools({ referenceDate, regime, operation }: P
     setBaseError("");
     setBaseResult(null);
     try {
-      const year = Number((baseFields.anoFatoGerador || referenceDate.slice(0, 4)));
+      const year = Number((baseFields["anoFatoGerador"] || referenceDate.slice(0, 4)));
       if (!Number.isInteger(year) || year < 2026 || year > 2100) throw new Error("Informe um ano de fato gerador válido.");
       let payload: Record<string, unknown>;
       if (baseKind === "nf-e") {
         payload = {
           anoFatoGerador: year,
-          tipoDocumento: Number(baseFields.tipoDocumento || "55"),
-          natureza: baseFields.natureza || "BEM",
+          tipoDocumento: Number(baseFields["tipoDocumento"] || "55"),
+          natureza: baseFields["natureza"] || "BEM",
         };
         for (const [name] of nfeComponents) {
           const value = numberValue(baseFields[name] || "");
@@ -125,16 +125,16 @@ export function OfficialRtcExtendedTools({ referenceDate, regime, operation }: P
       } else {
         payload = {
           anoFatoGerador: year,
-          opSimpNac: Number(baseFields.opSimpNac || "1"),
-          situacao: baseFields.situacao || "comum",
+          opSimpNac: Number(baseFields["opSimpNac"] || "1"),
+          situacao: baseFields["situacao"] || "comum",
         };
         for (const [name] of nfseComponents) {
           const value = numberValue(baseFields[name] || "");
           if (value !== undefined) payload[name] = value;
         }
-        if (baseFields.regApIBSCBSSN) payload.regApIBSCBSSN = Number(baseFields.regApIBSCBSSN);
-        if (baseFields.documentos?.trim()) {
-          const docs = JSON.parse(baseFields.documentos);
+        if (baseFields["regApIBSCBSSN"]) payload.regApIBSCBSSN = Number(baseFields["regApIBSCBSSN"]);
+        if (baseFields["documentos"]?.trim()) {
+          const docs = JSON.parse(baseFields["documentos"]);
           if (!Array.isArray(docs)) throw new Error("Documentos de ajuste deve ser uma lista JSON.");
           payload.documentos = docs;
         }
@@ -192,8 +192,8 @@ export function OfficialRtcExtendedTools({ referenceDate, regime, operation }: P
     try {
       const result = await localApi.getOfficialRtcReferenceRates({
         referenceDate: rateDate,
-        ufCode: ufCode.trim() || undefined,
-        municipalityCode: municipalityCode.trim() || undefined,
+        ...(ufCode.trim() ? { ufCode: ufCode.trim() } : {}),
+        ...(municipalityCode.trim() ? { municipalityCode: municipalityCode.trim() } : {}),
       });
       setRates(result);
       if (result.warnings.length) setRateMessage(result.warnings.join(" "));
@@ -260,17 +260,17 @@ export function OfficialRtcExtendedTools({ referenceDate, regime, operation }: P
             </select>
           </div>
           <div className="grid gap-2 sm:grid-cols-3">
-            <label className="space-y-1 text-xs">Ano do fato gerador<input className="block w-full rounded border bg-background p-2" type="number" min="2026" value={baseFields.anoFatoGerador || referenceDate.slice(0,4)} onChange={(event) => setField("anoFatoGerador",event.target.value)} /></label>
+            <label className="space-y-1 text-xs">Ano do fato gerador<input className="block w-full rounded border bg-background p-2" type="number" min="2026" value={baseFields["anoFatoGerador"] || referenceDate.slice(0,4)} onChange={(event) => setField("anoFatoGerador",event.target.value)} /></label>
             {baseKind === "nf-e" ? (
               <>
-                <label className="space-y-1 text-xs">Documento<select className="block w-full rounded border bg-background p-2" value={baseFields.tipoDocumento || "55"} onChange={(event) => setField("tipoDocumento",event.target.value)}><option value="55">NF-e (55)</option><option value="65">NFC-e (65)</option></select></label>
-                <label className="space-y-1 text-xs">Natureza<select className="block w-full rounded border bg-background p-2" value={baseFields.natureza || "BEM"} onChange={(event) => setField("natureza",event.target.value)}><option value="BEM">Bem / mercadoria</option><option value="SERVICO">Serviço</option></select></label>
+                <label className="space-y-1 text-xs">Documento<select className="block w-full rounded border bg-background p-2" value={baseFields["tipoDocumento"] || "55"} onChange={(event) => setField("tipoDocumento",event.target.value)}><option value="55">NF-e (55)</option><option value="65">NFC-e (65)</option></select></label>
+                <label className="space-y-1 text-xs">Natureza<select className="block w-full rounded border bg-background p-2" value={baseFields["natureza"] || "BEM"} onChange={(event) => setField("natureza",event.target.value)}><option value="BEM">Bem / mercadoria</option><option value="SERVICO">Serviço</option></select></label>
               </>
             ) : (
               <>
-                <label className="space-y-1 text-xs">Opção pelo Simples Nacional<select className="block w-full rounded border bg-background p-2" value={baseFields.opSimpNac || "1"} onChange={(event) => setField("opSimpNac",event.target.value)}><option value="1">1 · Não optante</option><option value="2">2 · MEI</option><option value="3">3 · Optante ME/EPP</option><option value="4">4 · Optante pendente</option></select></label>
-                <label className="space-y-1 text-xs">Situação da operação<select className="block w-full rounded border bg-background p-2" value={baseFields.situacao || "comum"} onChange={(event) => setField("situacao",event.target.value)}><option value="comum">Comum</option><option value="salaoParceiro">Salão parceiro</option><option value="locacao9903">Locação 99.03</option></select></label>
-                <label className="space-y-1 text-xs">Regime IBS/CBS no SN<select className="block w-full rounded border bg-background p-2" value={baseFields.regApIBSCBSSN || ""} onChange={(event) => setField("regApIBSCBSSN",event.target.value)}><option value="">Não informado</option><option value="1">1 · IBS e CBS pelo SN</option><option value="2">2 · CBS pelo SN e IBS regular</option><option value="3">3 · Ambos regulares</option></select></label>
+                <label className="space-y-1 text-xs">Opção pelo Simples Nacional<select className="block w-full rounded border bg-background p-2" value={baseFields["opSimpNac"] || "1"} onChange={(event) => setField("opSimpNac",event.target.value)}><option value="1">1 · Não optante</option><option value="2">2 · MEI</option><option value="3">3 · Optante ME/EPP</option><option value="4">4 · Optante pendente</option></select></label>
+                <label className="space-y-1 text-xs">Situação da operação<select className="block w-full rounded border bg-background p-2" value={baseFields["situacao"] || "comum"} onChange={(event) => setField("situacao",event.target.value)}><option value="comum">Comum</option><option value="salaoParceiro">Salão parceiro</option><option value="locacao9903">Locação 99.03</option></select></label>
+                <label className="space-y-1 text-xs">Regime IBS/CBS no SN<select className="block w-full rounded border bg-background p-2" value={baseFields["regApIBSCBSSN"] || ""} onChange={(event) => setField("regApIBSCBSSN",event.target.value)}><option value="">Não informado</option><option value="1">1 · IBS e CBS pelo SN</option><option value="2">2 · CBS pelo SN e IBS regular</option><option value="3">3 · Ambos regulares</option></select></label>
               </>
             )}
           </div>
@@ -287,7 +287,7 @@ export function OfficialRtcExtendedTools({ referenceDate, regime, operation }: P
                   <label key={name} className="space-y-1 text-xs">{name}<input className="block w-full rounded border bg-background p-2" type="number" min="0" step="0.01" value={baseFields[name] || ""} onChange={(event) => setField(name,event.target.value)} /></label>
                 ))}
               </div>
-              <label className="block space-y-1 text-xs">Documentos de ajuste (JSON opcional)<textarea className="block min-h-20 w-full rounded border bg-background p-2 font-mono text-xs" value={baseFields.documentos || ""} onChange={(event) => setField("documentos",event.target.value)} placeholder='[{"tpAjusteBC":"101","vAjusteAplic":50.00}]' /></label>
+              <label className="block space-y-1 text-xs">Documentos de ajuste (JSON opcional)<textarea className="block min-h-20 w-full rounded border bg-background p-2 font-mono text-xs" value={baseFields["documentos"] || ""} onChange={(event) => setField("documentos",event.target.value)} placeholder='[{"tpAjusteBC":"101","vAjusteAplic":50.00}]' /></label>
             </div>
           )}
           <Button size="sm" disabled={baseBusy} onClick={() => void calculateUnifiedBase()}>{baseBusy ? "Calculando..." : "Calcular base unificada pela RFB"}</Button>
