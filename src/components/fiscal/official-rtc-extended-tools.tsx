@@ -81,6 +81,8 @@ export function OfficialRtcExtendedTools({ referenceDate, regime, operation }: P
   const [xmlValidation, setXmlValidation] = useState<Awaited<ReturnType<typeof localApi.validateOfficialRtcXml>> | null>(null);
   const [xmlBusy, setXmlBusy] = useState(false);
 
+  const canGenerateXml = ["lucro_real", "lucro_presumido", "simples_nacional_regular_ibscbs"].includes(regime || "");
+
   const filteredLegal = useMemo(() => {
     if (!legalItems) return [];
     const term = legalSearch.trim().toLocaleLowerCase("pt-BR");
@@ -305,7 +307,7 @@ export function OfficialRtcExtendedTools({ referenceDate, regime, operation }: P
             <select aria-label="Subtipo de XML" className="rounded border bg-background p-2 text-xs" value={xmlSubtype} onChange={(event) => setXmlSubtype(event.target.value as "grupo" | "nota")}>
               <option value="grupo">Grupo de tributação</option><option value="nota">Nota completa</option>
             </select>
-            <Button size="sm" variant="outline" disabled={xmlBusy || !regime || regime === "simples_nacional" || xmlType === "nfse"} onClick={() => void generateXml()}>{xmlBusy ? "Processando..." : "Calcular e gerar XML"}</Button>
+            <Button size="sm" variant="outline" disabled={xmlBusy || !canGenerateXml || xmlType === "nfse"} onClick={() => void generateXml()}>{xmlBusy ? "Processando..." : "Calcular e gerar XML"}</Button>
             <Button size="sm" disabled={xmlBusy || !xml.trim()} onClick={() => void validateXml()}>{xmlBusy ? "Validando..." : "Validar XML"}</Button>
           </div>
           <textarea aria-label="XML para validação" className="block min-h-40 w-full rounded border bg-background p-3 font-mono text-xs" value={xml} onChange={(event) => { setXml(event.target.value); setXmlValidation(null); }} placeholder="O XML gerado aparecerá aqui. Também é possível colar um XML para validação." />
