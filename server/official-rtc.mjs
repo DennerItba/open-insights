@@ -269,7 +269,8 @@ export function createOfficialRtcClient({ fetchImpl = fetch, timeoutMs = 8000 } 
       ufCode ? optional("/aliquota-uf",{data,codigoUf:ufCode}) : Promise.resolve({available:false,value:null,error:"Informe o código IBGE da UF."}),
       municipalityCode ? optional("/aliquota-municipio",{data,codigoMunicipio:municipalityCode}) : Promise.resolve({available:false,value:null,error:"Informe o código IBGE do município."}),
     ]);
-    const warnings = [uniao,uf,municipio].filter(x=>!x.available).map(x=>x.error);
+    const requested = [uniao, ...(ufCode ? [uf] : []), ...(municipalityCode ? [municipio] : [])];
+    const warnings = requested.filter(x=>!x.available && x.error).map(x=>x.error);
     return { referenceDate:data, uniao, uf, municipio, warnings };
   }
 
