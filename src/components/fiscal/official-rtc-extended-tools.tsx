@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { localApi, type OfficialRtcLegalBasis, type OfficialRtcOperation, type OfficialRtcXmlOperation } from "@/services/local-api";
@@ -57,6 +57,9 @@ export function OfficialRtcExtendedTools({ referenceDate, regime, operation }: P
   const [errorResult, setErrorResult] = useState<{ codigo: string; titulo: string; descricao: string } | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [errorBusy, setErrorBusy] = useState(false);
+  useEffect(() => {
+    setErrorCode(regime === "simples_nacional" ? "VSN-001" : "REG-011");
+  }, [regime]);
 
   const [legalDate, setLegalDate] = useState(referenceDate);
   const [legalSearch, setLegalSearch] = useState("");
