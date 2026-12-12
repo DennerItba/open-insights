@@ -30,21 +30,32 @@ function percentage(value, label) {
   return s;
 }
 export function createOfficialRtcClient({ fetchImpl = fetch, timeoutMs = 8000 } = {}) {
-  async function request(engine,path, { query, body } = {}) {
+  async function request(engine,path, { query, body, bodyType = "json", responseType = "json" } = {}) {
     const url = new URL(origins[engine] + path);
     for (const [k,v] of Object.entries(query || {})) if (v !== undefined && v !== null && v !== "") url.searchParams.set(k,String(v));
     let response;
     try {
       response = await fetchImpl(url, {
         method: body === undefined ? "GET" : "POST",
-        headers: { Accept: "application/json", ...(body === undefined ? {} : {"Content-Type":"application/json"}) },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        headers: {
+          Accept: responseType === "text" ? "application/xml, text/xml;q=0.9" : "application/json",
+          ...(body === undefined ? {} : { "Content-Type": bodyType === "xml" ? "application/xml" : "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: bodyType === "xml" ? String(body) : JSON.stringify(body) }),
         signal: AbortSignal.timeout(timeoutMs), redirect: "error", cache: "no-store",
       });
     } catch { throw new Error("Calculadora RFB " + engine + " indisponível na máquina local."); }
     if (!response.ok) throw Object.assign(new Error("Calculadora RFB " + engine + ": HTTP " + response.status), { status: response.status });
-    if (!response.headers.get("content-type")?.includes("json")) throw new Error("Resposta da calculadora não é JSON.");
-    const result = await response.json();
+    const contentType = response.headers.get("content-type") || "";
+    let result;
+    if (responseType === "text") {
+      if (!/(xml|text)/i.test(contentType)) throw new Error("Resposta da calculadora não é XML/texto.");
+      result = await response.text();
+      if (!result.trim()) throw new Error("A calculadora retornou XML vazio.");
+    } else {
+      if (!contentType.includes("json")) throw new Error("Resposta da calculadora não é JSON.");
+      result = await response.json();
+    }
     return { result, simulated: Boolean(response.headers.get("x-warning-dados-simulados")), version: response.headers.get("x-versao-aplicacao") || null };
   }
   async function status() {
@@ -160,5 +171,136 @@ export function createOfficialRtcClient({ fetchImpl = fetch, timeoutMs = 8000 } 
     const state=items[0].estadoItem;
     return {engine,status:state==="CALCULADO"&&!out.simulated?"calculado":state==="CALCULO_SIMULADO"||out.simulated&&state==="CALCULADO"?"simulado":"revisar",items,total:out.result.total??null,simulatedData:out.simulated||state==="CALCULO_SIMULADO",version:out.version};
   }
-  return {status,inspect,candidates,calculate};
+  function buildRegularInput({ referenceDate, documentType = "55", ncm, cst, cClassTrib, baseCalculo, uf, municipio, quantidade, unidade, aliquotasNominais, impostoSeletivo }) {
+    const data = dateValue(referenceDate);
+    ncm = digits(ncm,8); cst = digits(cst,3); cClassTrib = digits(cClassTrib,6);
+    if (!cClassTrib.startsWith(cst)) throw new Error("CST incompatível com cClassTrib.");
+    if (!["55","65"].includes(documentType)) throw new Error("Informe NF-e ou NFC-e.");
+    if (!/^[A-Z]{2}$/.test(String(uf))) throw new Error("Informe a UF da operação.");
+    if (!/^\d{7}$/.test(String(municipio))) throw new Error("Informe o município IBGE da operação.");
+    const item = { numero:1, ncm, cst, cClassTrib, baseCalculo:Number(decimal(baseCalculo,"Base de cálculo")) };
+    if (quantidade !== undefined && quantidade !== "") item.quantidade = Number(decimal(quantidade,"Quantidade"));
+    if (unidade) item.unidade = String(unidade).slice(0,6);
+    if (data >= "2027-01-01") {
+      item.aliquotasNominais = {
+        cbs:Number(percentage(aliquotasNominais?.cbs,"CBS nominal")),
+        ibsEstadual:Number(percentage(aliquotasNominais?.ibsEstadual,"IBS estadual nominal")),
+        ibsMunicipal:Number(percentage(aliquotasNominais?.ibsMunicipal,"IBS municipal nominal")),
+      };
+    }
+    if (impostoSeletivo) {
+      if (data < "2027-01-01") throw new Error("IS ainda não vigente.");
+      const isCst = digits(impostoSeletivo.cst,3), isClass = digits(impostoSeletivo.cClassTrib,6);
+      if (!isClass.startsWith(isCst)) throw new Error("CST/classificação IS incompatíveis.");
+      item.impostoSeletivo = {
+        cst:isCst, cClassTrib:isClass,
+        baseCalculo:Number(decimal(impostoSeletivo.baseCalculo,"Base IS")),
+        quantidade:Number(decimal(impostoSeletivo.quantidade,"Quantidade IS")),
+        unidade:String(impostoSeletivo.unidade || ""),
+        impostoInformado:Number(decimal(impostoSeletivo.impostoInformado,"Valor IS informado")),
+      };
+      if (!item.impostoSeletivo.unidade) throw new Error("Unidade do IS obrigatória.");
+      const isRates = aliquotasNominais?.impostoSeletivo;
+      if (isRates) {
+        item.aliquotasNominais ||= {};
+        item.aliquotasNominais.impostoSeletivo = {};
+        if (isRates.adValorem !== undefined && isRates.adValorem !== "") item.aliquotasNominais.impostoSeletivo.adValorem = Number(percentage(isRates.adValorem,"IS ad valorem"));
+        if (isRates.adRem !== undefined && isRates.adRem !== "") item.aliquotasNominais.impostoSeletivo.adRem = Number(decimal(isRates.adRem,"IS ad rem"));
+      }
+    }
+    return {
+      id:randomUUID().replaceAll("-",""),
+      versao:"1.0.0",
+      dhFatoGerador:data+"T12:00:00-03:00",
+      uf,
+      municipio:Number(municipio),
+      tpDoc:Number(documentType),
+      itens:[item],
+    };
+  }
+
+  async function calculateUnifiedBase(payload, kind = "nf-e") {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Informe os dados da base unificada.");
+    const isNfse = kind === "nfse";
+    if (!isNfse && kind !== "nf-e") throw new Error("Tipo de base unificada inválido.");
+    const path = isNfse
+      ? regular + "/base-calculo/base-calculo-unificada-nfse"
+      : regular + "/base-calculo/base-calculo-unificada";
+    const out = await request("regular",path,{body:payload});
+    if (!out.result || typeof out.result !== "object" || Array.isArray(out.result)) throw new Error("Contrato de base unificada inesperado.");
+    return { ...out.result, simulatedData:out.simulated, version:out.version };
+  }
+
+  async function getError(engine, code) {
+    if (!["regular","simples"].includes(engine)) throw new Error("Motor oficial inválido.");
+    const normalized = String(code || "").trim().toUpperCase();
+    if (!/^(REG|CAL|VAL|VSN)-\d{3}$/.test(normalized)) throw new Error("Código de erro inválido. Use REG, CAL, VAL ou VSN seguido de três dígitos.");
+    if (engine === "simples" && !normalized.startsWith("VSN-")) throw new Error("Para o Simples Nacional, use um código VSN.");
+    if (engine === "regular" && normalized.startsWith("VSN-")) throw new Error("Códigos VSN pertencem ao Simples Nacional.");
+    const path = engine === "simples"
+      ? regular + "/observabilidade/simples-nacional/erros"
+      : regular + "/observabilidade/erros";
+    const out = await request(engine,path,{query:{codigo:normalized}});
+    if (!out.result || out.result.codigo !== normalized) throw new Error("A calculadora não retornou a descrição esperada para o código.");
+    return out.result;
+  }
+
+  async function getLegalBases({ referenceDate }) {
+    const data = dateValue(referenceDate);
+    const out = await request("regular",dataRoot + "/fundamentacoes-legais",{query:{data}});
+    if (!Array.isArray(out.result)) throw new Error("Contrato de fundamentações legais inesperado.");
+    return { referenceDate:data, items:out.result, simulatedData:out.simulated, version:out.version };
+  }
+
+  async function getReferenceRates({ referenceDate, ufCode, municipalityCode }) {
+    const data = dateValue(referenceDate);
+    if (ufCode && !/^\d{1,2}$/.test(String(ufCode))) throw new Error("Código IBGE da UF inválido.");
+    if (municipalityCode && !/^\d{7}$/.test(String(municipalityCode))) throw new Error("Código IBGE do município inválido.");
+    async function optional(path, query) {
+      try {
+        const out = await request("regular",dataRoot + path,{query});
+        return { available:true, value:out.result, simulatedData:out.simulated };
+      } catch (err) {
+        return { available:false, value:null, error:err.message, status:err.status || null };
+      }
+    }
+    const [uniao,uf,municipio] = await Promise.all([
+      optional("/aliquota-uniao",{data}),
+      ufCode ? optional("/aliquota-uf",{data,codigoUf:ufCode}) : Promise.resolve({available:false,value:null,error:"Informe o código IBGE da UF."}),
+      municipalityCode ? optional("/aliquota-municipio",{data,codigoMunicipio:municipalityCode}) : Promise.resolve({available:false,value:null,error:"Informe o código IBGE do município."}),
+    ]);
+    const warnings = [uniao,uf,municipio].filter(x=>!x.available).map(x=>x.error);
+    return { referenceDate:data, uniao, uf, municipio, warnings };
+  }
+
+  async function generateXml(operation) {
+    if (calculatorFor(operation?.regime) !== "regular") throw new Error("A geração oficial de XML RTC está disponível pelo motor do Regime Regular; o motor do Simples não publica esse endpoint.");
+    const documentType = operation.documentType === "65" ? "nfce" : operation.documentType === "55" ? "nfe" : "";
+    if (!documentType) throw new Error("A geração de XML suporta NF-e (55) ou NFC-e (65).");
+    const input = buildRegularInput(operation);
+    const calculated = await request("regular",regular + "/regime-geral",{body:input});
+    if (calculated.simulated) throw new Error("A calculadora sinalizou dados simulados. O XML não será gerado para evitar uso fiscal de resultado simulado.");
+    if (!calculated.result || typeof calculated.result !== "object" || !Array.isArray(calculated.result.objetos)) throw new Error("A resposta do cálculo oficial não pode ser usada para gerar XML.");
+    const generated = await request("regular",regular + "/xml/generate",{query:{tipo:documentType},body:calculated.result,responseType:"text"});
+    return { documentType, xml:generated.result, simulatedData:false, version:generated.version || calculated.version, calculation:calculated.result };
+  }
+
+  async function validateXml({ xml, documentType = "nfe", subtype = "grupo" }) {
+    const allowedTypes = ["nfe","nfce","nfse","cte","cte-simplificado","bpe","bpe-tm","nf3e"];
+    if (!allowedTypes.includes(documentType)) throw new Error("Tipo de documento XML não suportado.");
+    if (!["grupo","nota"].includes(subtype)) throw new Error("Subtipo XML inválido. Use grupo ou nota.");
+    if (typeof xml !== "string" || !xml.trim() || xml.length > 5_000_000) throw new Error("Informe um XML válido com até 5 MB.");
+    const out = await request("regular",regular + "/xml/validate",{query:{tipo:documentType,subtipo},body:xml,bodyType:"xml"});
+    if (typeof out.result !== "boolean") throw new Error("Contrato de validação XML inesperado.");
+    return { valid:out.result, documentType, subtype, simulatedData:out.simulated, version:out.version };
+  }
+
+  async function getXmlTypes(action = "generate") {
+    if (!["generate","validate"].includes(action)) throw new Error("Ação XML inválida.");
+    const out = await request("regular",regular + "/xml/" + action);
+    if (!Array.isArray(out.result)) throw new Error("Contrato de tipos XML inesperado.");
+    return out.result;
+  }
+
+  return {status,inspect,candidates,calculate,calculateUnifiedBase,getError,getLegalBases,getReferenceRates,generateXml,validateXml,getXmlTypes};
 }
