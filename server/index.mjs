@@ -916,6 +916,56 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         } catch (err) { return sendJson(res, 400, { error: err.message }); }
       }
 
+      if (pathname === "/api/rtc/official/error" && method === "GET") {
+        try {
+          const result = await officialRtc.getError(url.searchParams.get("engine") || "regular", url.searchParams.get("code"));
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/legal-bases" && method === "GET") {
+        try {
+          const result = await officialRtc.getLegalBases({ referenceDate:url.searchParams.get("referenceDate") });
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/reference-rates" && method === "GET") {
+        try {
+          const result = await officialRtc.getReferenceRates({
+            referenceDate:url.searchParams.get("referenceDate"),
+            ufCode:url.searchParams.get("ufCode"),
+            municipalityCode:url.searchParams.get("municipalityCode"),
+          });
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/base-unified" && method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          const result = await officialRtc.calculateUnifiedBase(body.payload, body.kind || "nf-e");
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/xml/types" && method === "GET") {
+        try {
+          const result = await officialRtc.getXmlTypes(url.searchParams.get("action") || "generate");
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/xml/generate" && method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          const result = await officialRtc.generateXml(body);
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/xml/validate" && method === "POST") {
+        const body = await readJsonBody(req, 6 * 1024 * 1024);
+        try {
+          const result = await officialRtc.validateXml(body);
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      }
+
       if (pathname === "/api/mit/analyze" && method === "POST") {
         const body = await readJsonBody(req);
         const referenceDate =
