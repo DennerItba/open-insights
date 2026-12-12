@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { hasProtectedPassword, loadProtectedPassword, protectSecret, saveProtectedPassword, unprotectSecret } from "./dpapi.mjs";
 import { createFiscalServer } from "./index.mjs";
+import { createAppUpdateChecker } from "./app-updates.mjs";
 import { getNcmStatus, searchLocalNcm, syncOfficialNcm } from "./ncm.mjs";
 import { appendAuditLog, loadConfig, loadSession, readAuditLogs, saveConfig, saveSession } from "./store.mjs";
 
@@ -102,7 +103,20 @@ test("ncm sync valida formato, preserva versão anterior em falha e permite busc
 
 test("servidor HTTP local responde endpoints de saúde, configuração, sessão e logs", async () => {
   const dir = await mkdtemp(join(tmpdir(), "wdtech-http-"));
-  const server = createFiscalServer({ dataDir: dir });
+  const server = createFiscalServer({
+    dataDir: dir,
+    appUpdateChecker: async (currentVersion) => ({
+      currentVersion,
+      latestVersion: "1.0.1",
+      updateAvailable: true,
+      message: "Existe uma atualização disponível",
+      downloadUrl: "https://github.com/DennerItba/open-insights/releases/download/v1.0.1/WDTECH-Fiscal-Manager-Setup-1.0.1.exe",
+      releaseUrl: "https://github.com/DennerItba/open-insights/releases/tag/v1.0.1",
+      releaseNotes: "Correções e melhorias.",
+      publishedAt: "2026-12-12T00:00:00Z",
+      checkFailed: false,
+    }),
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   const baseUrl = `http://127.0.0.1:${address.port}`;
@@ -114,7 +128,14 @@ test("servidor HTTP local responde endpoints de saúde, configuração, sessão 
     assert.equal(health.app, "WDTECH Fiscal Manager");
     assert.equal(health.ansgWriteEnabled, false);
 
-    const saveRes = await fetch(`${baseUrl}/api/config/save`, {
+    const updateRes = await fetch(`${baseUrl}/api/app-update`);
+    assert.equal(updateRes.status, 200);
+    const update = await updateRes.json();
+    assert.equal(update.updateAvailable, true);
+    assert.equal(update.message, "Existe uma atualização disponível");
+    assert.match(update.downloadUrl, /WDTECH-Fiscal-Manager-Setup-1\\.0\\.1\\.exe$/);
+
+    const saveRes = await fetch(`${baseUrl}/api/config/save`,
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ host: "127.0.0.1", port: 5432, database: "ansg", user: "postgres", companyId: "1", companyName: "1 - Teste" }),
@@ -134,4 +155,58 @@ test("servidor HTTP local responde endpoints de saúde, configuração, sessão 
     await new Promise((resolve) => server.close(resolve));
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+
+test("atualizador detecta versão superior publicada no GitHub e reutiliza o cache", async () => {
+  let calls = 0;
+  const release = {
+    tag_name: "v1.2.0",
+    draft: false,
+    prerelease: false,
+    html_url: "https://github.com/DennerItba/open-insights/releases/tag/v1.2.0",
+    body: "Correções fiscais e melhorias.",
+    published_at: "2026-12-12T00:00:00Z",
+    assets: [{
+      name: "WDTECH-Fiscal-Manager-Setup-1.2.0.exe",
+      size: 123456,
+      browser_download_url: "https://github.com/DennerItba/open-insights/releases/download/v1.2.0/WDTECH-Fiscal-Manager-Setup-1.2.0.exe",
+    }],
+  };
+  const checker = createAppUpdateChecker({
+    fetchImpl: async () => {
+      calls += 1;
+      return { ok: true, json: async () => release };
+    },
+    now: () => 1000,
+  });
+
+  const first = await checker("1.0.0");
+  assert.equal(first.updateAvailable, true);
+  assert.equal(first.message, "Existe uma atualização disponível");
+  assert.equal(first.latestVersion, "1.2.0");
+  assert.equal(first.assetSize, 123456);
+  assert.match(first.downloadUrl, /releases\\/download\\/v1\\.2\\.0/);
+
+  const sameVersion = await checker("1.2.0");
+  assert.equal(sameVersion.updateAvailable, false);
+  assert.equal(calls, 1);
+});
+
+test("atualizador não anuncia release sem instalador EXE correspondente", async () => {
+  const checker = createAppUpdateChecker({
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        tag_name: "v1.1.0",
+        draft: false,
+        prerelease: false,
+        html_url: "https://github.com/DennerItba/open-insights/releases/tag/v1.1.0",
+        assets: [],
+      }),
+    }),
+  });
+  const result = await checker("1.0.0");
+  assert.equal(result.updateAvailable, false);
+  assert.equal(result.downloadUrl, null);
 });
