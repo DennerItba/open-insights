@@ -73,6 +73,20 @@ export function OfficialRtcPanel({ ncm, cst, cClassTrib, referenceDate, initial,
       ibsMunicipal: fields["ibsMun"] || "",
     },
   };
+  if (withIS) {
+    extendedOperation.impostoSeletivo = {
+      cst: fields["isCst"] || "",
+      cClassTrib: fields["isClass"] || "",
+      baseCalculo: fields["isBase"] || "",
+      quantidade: fields["isQty"] || "",
+      unidade: fields["isUnit"] || "",
+      impostoInformado: fields["isValue"] || "",
+    };
+    extendedOperation.aliquotasNominais!.impostoSeletivo = {
+      adValorem: fields["isAdValorem"] || "",
+      adRem: fields["isAdRem"] || "",
+    };
+  }
   const companyRegime = profile.data?.profile?.fiscalContext?.regime || null;
 
   return <><Card>
