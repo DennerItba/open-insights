@@ -19,7 +19,7 @@ function fixture({valid=true, itemState="CALCULADO", activities=[{codigo:"01",di
    if(p.endsWith("/base-calculo-unificada-nfse"))return json({baseRG:950,baseSN:1000,avisos:[],erros:[]});
    if(p.endsWith("/observabilidade/simples-nacional/erros"))return json({codigo:"VSN-001",titulo:"Erro SN",descricao:"Descrição do erro SN."});
    if(p.endsWith("/observabilidade/erros"))return json({codigo:"REG-011",titulo:"NCM não vinculada",descricao:"Descrição do erro regular."});
-   if(p.endsWith("/regime-geral"))return json({oper:{},objetos:[{tribCalc:{IBSCBS:{}}}],total:{}});
+   if(p.endsWith("/regime-geral"))return json({oper:{},objetos:[{tribCalc:{IBSCBS:{}}}],total:{}},simulate?{"x-warning-dados-simulados":"true"}:{});
    if(p.endsWith("/xml/generate") && init.method === "GET")return json([{nome:"NFe",mnemonico:"nfe",versaoNotaTecnica:"v1.36"}]);
    if(p.endsWith("/xml/generate"))return new Response("<IBSCBS></IBSCBS>",{headers:{"content-type":"application/xml"}});
    if(p.endsWith("/xml/validate"))return json(true);
