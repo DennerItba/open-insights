@@ -13,6 +13,16 @@ function fixture({valid=true, itemState="CALCULADO", activities=[{codigo:"01",di
    if(/\/classificacoes-tributarias\/cbs-ibs(?:\/\d{3})?$/.test(p))return json([{codigo:"000001",descricao:"Integral",tiposDfeClassificacao:[{tipo:55}],tipoReceitaBrutaSimplesNacional:1},{codigo:"200001",descricao:"Outro",tiposDfeClassificacao:[{tipo:65}],tipoReceitaBrutaSimplesNacional:1}]);
    if(p.includes("/class-trib/"))return json({codigo:p.split("/").pop(),tiposDfeClassificacao:[{tipo:55}]});
    if(p.endsWith("/atividades"))return json(activities);
+   if(p.endsWith("/fundamentacoes-legais"))return json([{codigoClassificacaoTributaria:"000001",textoCurto:"Fundamento de teste",referenciaNormativa:"LC 214/2025"}]);
+   if(p.endsWith("/aliquota-uniao")||p.endsWith("/aliquota-uf")||p.endsWith("/aliquota-municipio"))return json({aliquotaReferencia:8.8,aliquotaPropria:0,formaAplicacao:"ACRESCIMO"});
+   if(p.endsWith("/base-calculo-unificada"))return json({baseRG:870,baseIS:840,baseSN:1060,avisos:[]});
+   if(p.endsWith("/base-calculo-unificada-nfse"))return json({baseRG:950,baseSN:1000,avisos:[],erros:[]});
+   if(p.endsWith("/observabilidade/simples-nacional/erros"))return json({codigo:"VSN-001",titulo:"Erro SN",descricao:"Descrição do erro SN."});
+   if(p.endsWith("/observabilidade/erros"))return json({codigo:"REG-011",titulo:"NCM não vinculada",descricao:"Descrição do erro regular."});
+   if(p.endsWith("/regime-geral"))return json({oper:{},objetos:[{tribCalc:{IBSCBS:{}}}],total:{}});
+   if(p.endsWith("/xml/generate") && init.method === "GET")return json([{nome:"NFe",mnemonico:"nfe",versaoNotaTecnica:"v1.36"}]);
+   if(p.endsWith("/xml/generate"))return new Response("<IBSCBS></IBSCBS>",{headers:{"content-type":"application/xml"}});
+   if(p.endsWith("/xml/validate"))return json(true);
    if(p.includes("/observabilidade/"))return json({objetos:[{estadoItem:itemState}],total:{}},simulate?{"x-warning-dados-simulados":"true"}:{});
    throw new Error("unexpected route "+p);
  }});
@@ -67,4 +77,57 @@ test("RTC: search candidates filters document and NCM, without asserting tax app
  assert.equal(found.items[0].cst,"000");
  assert.equal(found.failed,0);
  assert.equal((await fixture({valid:false}).client.candidates({...base,regime:"lucro_real"})).items.length,0);
+});
+
+test("RTC: ferramentas auxiliares consultam base unificada, erro, fundamento legal e alíquotas oficiais",async()=>{
+ const {client,calls}=fixture();
+ const baseNfe=await client.calculateUnifiedBase({anoFatoGerador:2027,tipoDocumento:55,natureza:"BEM",vProd:1000},"nf-e");
+ assert.equal(baseNfe.baseRG,870);
+ const baseNfse=await client.calculateUnifiedBase({anoFatoGerador:2027,opSimpNac:1,situacao:"comum",vServ:1000},"nfse");
+ assert.equal(baseNfse.baseSN,1000);
+ assert.equal((await client.getError("regular","REG-011")).codigo,"REG-011");
+ assert.equal((await client.getError("simples","VSN-001")).codigo,"VSN-001");
+ const legal=await client.getLegalBases({referenceDate:"2027-01-01"});
+ assert.equal(legal.items[0].codigoClassificacaoTributaria,"000001");
+ const rates=await client.getReferenceRates({referenceDate:"2026-12-11",ufCode:"31",municipalityCode:"3106200"});
+ assert.equal(rates.uniao.value.aliquotaReferencia,8.8);
+ assert.equal(rates.uf.available,true);
+ assert.equal(rates.municipio.available,true);
+ assert.ok(calls.some(x=>x.url.pathname.endsWith("/base-calculo/base-calculo-unificada")));
+ assert.ok(calls.some(x=>x.url.pathname.endsWith("/base-calculo/base-calculo-unificada-nfse")));
+ assert.ok(calls.every(x=>x.url.hostname==="127.0.0.1"));
+});
+
+test("RTC: geração usa cálculo integral oficial e XML é validado pelo XSD local",async()=>{
+ const {client,calls}=fixture();
+ const operation={...base,referenceDate:"2026-12-11",regime:"lucro_real",uf:"MG",municipio:"3106200",baseCalculo:"100.00"};
+ const generated=await client.generateXml(operation);
+ assert.match(generated.xml,/<IBSCBS>/);
+ assert.equal(generated.documentType,"nfe");
+ const validation=await client.validateXml({xml:generated.xml,documentType:"nfe",subtype:"grupo"});
+ assert.equal(validation.valid,true);
+ const calculationCall=calls.find(x=>x.url.pathname.endsWith("/regime-geral"));
+ assert.ok(calculationCall);
+ assert.equal(calls.at(-1).init.headers["Content-Type"],"application/xml");
+ assert.equal((await client.getXmlTypes("generate"))[0].mnemonico,"nfe");
+});
+
+test("RTC: geração XML bloqueia resultado simulado e motor do Simples",async()=>{
+ const simulated=fixture({simulate:true}).client;
+ await assert.rejects(simulated.generateXml({...base,regime:"lucro_real",referenceDate:"2027-01-01",uf:"MG",municipio:"3106200",baseCalculo:"100",aliquotasNominais:{cbs:"8.8",ibsEstadual:"0.05",ibsMunicipal:"0.05"}}),/dados simulados/);
+ await assert.rejects(fixture().client.generateXml({...base,regime:"simples_nacional"}),/Regime Regular/);
+});
+
+test("RTC: alíquotas indisponíveis permanecem indisponíveis e não são estimadas",async()=>{
+ const client=createOfficialRtcClient({fetchImpl:async(url)=>{
+   if(url.pathname.endsWith("/aliquota-uniao"))return json({error:"not found"},{},404);
+   if(url.pathname.endsWith("/aliquota-uf"))return json({error:"not found"},{},404);
+   if(url.pathname.endsWith("/aliquota-municipio"))return json({error:"not found"},{},404);
+   throw new Error("unexpected route");
+ }});
+ const rates=await client.getReferenceRates({referenceDate:"2027-01-01",ufCode:"31",municipalityCode:"3106200"});
+ assert.equal(rates.uniao.available,false);
+ assert.equal(rates.uf.value,null);
+ assert.equal(rates.municipio.available,false);
+ assert.equal(rates.warnings.length,3);
 });
