@@ -15,6 +15,19 @@ export type HealthInfo = {
   ncmAvailable: boolean;
 };
 
+export type AppUpdateStatus = {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  message?: string | null;
+  downloadUrl: string | null;
+  releaseUrl: string;
+  releaseNotes: string;
+  publishedAt: string | null;
+  assetSize?: number | null;
+  checkFailed?: boolean;
+};
+
 export type LocalSession = {
   operatorName: string;
   role: "administrador" | "analista_fiscal" | "aprovador_fiscal" | "operador_autorizado" | "auditor";
@@ -700,6 +713,7 @@ export type SystemDiagnostics = {
 
 export const localApi = {
   health: () => requestJson<HealthInfo>("/api/health"),
+  getAppUpdate: () => requestJson<AppUpdateStatus>("/api/app-update"),
   getSession: () => requestJson<LocalSession>("/api/session"),
   saveSession: (payload: { operatorName: string; role: LocalSession["role"] }) =>
     requestJson<LocalSession>("/api/session", { method: "POST", body: JSON.stringify(payload) }),
