@@ -132,11 +132,11 @@ export function OfficialRtcExtendedTools({ referenceDate, regime, operation }: P
           const value = numberValue(baseFields[name] || "");
           if (value !== undefined) payload[name] = value;
         }
-        if (baseFields["regApIBSCBSSN"]) payload.regApIBSCBSSN = Number(baseFields["regApIBSCBSSN"]);
+        if (baseFields["regApIBSCBSSN"]) payload["regApIBSCBSSN"] = Number(baseFields["regApIBSCBSSN"]);
         if (baseFields["documentos"]?.trim()) {
           const docs = JSON.parse(baseFields["documentos"]);
           if (!Array.isArray(docs)) throw new Error("Documentos de ajuste deve ser uma lista JSON.");
-          payload.documentos = docs;
+          payload["documentos"] = docs;
         }
         const locacaoKeys = ["pCopropriedade", "vTotOper", "vDescIncondTot", "somaAjustesLocImoveis"];
         const locacao: Record<string, number> = {};
@@ -144,7 +144,7 @@ export function OfficialRtcExtendedTools({ referenceDate, regime, operation }: P
           const value = numberValue(baseFields[key] || "");
           if (value !== undefined) locacao[key] = value;
         }
-        if (Object.keys(locacao).length) payload.locacao = locacao;
+        if (Object.keys(locacao).length) payload["locacao"] = locacao;
       }
       const result = await localApi.calculateOfficialRtcUnifiedBase({ kind: baseKind, payload });
       setBaseResult(result);
