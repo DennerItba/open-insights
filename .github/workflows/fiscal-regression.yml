@@ -3,6 +3,7 @@ name: WDTECH Fiscal Manager - regressão e publicação
 on:
   push:
     branches:
+      - main
       - feat/fiscal-pesquisa-oficial
       - fix/fiscal-validation-ready
     tags:
@@ -116,20 +117,17 @@ jobs:
           $nodeLicense = Join-Path (Split-Path $node) 'LICENSE'
           if (Test-Path $nodeLicense) { Copy-Item $nodeLicense 'runtime\LICENSE' }
           else { Invoke-WebRequest -Uri ("https://raw.githubusercontent.com/nodejs/node/" + (node -v) + "/LICENSE") -OutFile 'runtime\LICENSE' }
-      - name: Validar versão e preparar nome do instalador para release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_version != '')
+      - name: Conferir versão do aplicativo e nome do instalador
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
           $version = (Get-Content 'package.json' -Raw | ConvertFrom-Json).version
-          if ($env:RELEASE_VERSION) {
-            $tag = "v$($env:RELEASE_VERSION.TrimStart('v'))"
-          } else {
-            $tag = $env:GITHUB_REF_NAME
+          if ($env:GITHUB_REF_NAME -like 'v*' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME não corresponde à versão $version do package.json."
           }
-          if ($tag -ne "v$version") {
-            throw "Tag $tag não corresponde à versão $version do package.json."
+          if ($env:RELEASE_VERSION -and "v$($env:RELEASE_VERSION.TrimStart('v'))" -ne "v$version") {
+            throw "release_version $env:RELEASE_VERSION não corresponde à versão $version do package.json."
           }
           $issPath = 'installer\wdtech-fiscal-manager.iss'
           $iss = Get-Content $issPath -Raw
@@ -163,23 +161,53 @@ jobs:
           if-no-files-found: error
 
   publish-release:
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_version != '')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_version != '') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     needs: windows-installer
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Definir versão e evitar republicação da mesma versão
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v${VERSION}"
+          if [[ "${GITHUB_REF}" == refs/tags/* && "${GITHUB_REF_NAME}" != "${TAG}" ]]; then
+            echo "Tag ${GITHUB_REF_NAME} não corresponde ao package.json (${TAG})."
+            exit 1
+          fi
+          if [[ -n "${RELEASE_VERSION}" && "v${RELEASE_VERSION#v}" != "${TAG}" ]]; then
+            echo "release_version ${RELEASE_VERSION} não corresponde ao package.json (${TAG})."
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Release ${TAG} já existe; não será republicada."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Baixar instalador compilado
+        if: steps.release.outputs.publish == 'true'
         uses: actions/download-artifact@v4
         with:
           name: WDTECH-Fiscal-Manager-Windows
           path: release
       - name: Publicar instalador na GitHub Release
+        if: steps.release.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.release_version != '' && format('v{0}', inputs.release_version) || github.ref_name }}
+          tag_name: ${{ steps.release.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: WDTECH Fiscal Manager ${{ inputs.release_version != '' && format('v{0}', inputs.release_version) || github.ref_name }}
+          name: WDTECH Fiscal Manager ${{ steps.release.outputs.tag }}
           files: |
             release/*.exe
             release/SHA256.txt
