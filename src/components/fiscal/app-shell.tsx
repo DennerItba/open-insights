@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Bell, ChevronLeft, ChevronRight, Lock, LogOut, Menu, Moon, Sun, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { LoginScreen } from "@/components/fiscal/login-screen";
 import { FISCAL_MODULES, MODULE_STATUS_META, type ModuleId } from "@/components/fiscal/modules";
@@ -42,6 +43,7 @@ export function FiscalManagerApp() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const mainRef = useRef<HTMLElement | null>(null);
+  const notifiedAppUpdateVersion = useRef("");
 
   const hasOngoingOperation = useCallback(() => {
     if (queryClient.isMutating() > 0) return true;
@@ -114,6 +116,14 @@ export function FiscalManagerApp() {
       return result;
     },
   });
+  const appUpdateQuery = useQuery({
+    queryKey: ["local", "app-update"],
+    queryFn: localApi.getAppUpdate,
+    staleTime: 15 * 60 * 1000,
+    refetchInterval: 6 * 60 * 60 * 1000,
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
   const [portalUrl, setPortalUrl] = useState("");
   const isHostedPortal = window.location.hostname.endsWith(".vercel.app");
   const authUnavailable = authMeQuery.isError || !authMeQuery.data;
@@ -133,6 +143,23 @@ export function FiscalManagerApp() {
     queryFn: () => localApi.getNotifications(true),
     enabled: !isAuthBlocked && !authUnavailable,
   });
+
+  useEffect(() => {
+    const update = appUpdateQuery.data;
+    const downloadUrl = update?.downloadUrl;
+    if (!update?.updateAvailable || !update.latestVersion || !downloadUrl) return;
+    if (notifiedAppUpdateVersion.current === update.latestVersion) return;
+
+    notifiedAppUpdateVersion.current = update.latestVersion;
+    toast.info("Existe uma atualização disponível", {
+      description: `A versão ${update.latestVersion} está disponível. Versão instalada: ${update.currentVersion}.`,
+      duration: 20000,
+      action: {
+        label: "Baixar atualização",
+        onClick: () => window.open(downloadUrl, "_blank", "noopener,noreferrer"),
+      },
+    });
+  }, [appUpdateQuery.data]);
 
   useEffect(() => {
     const root = document.documentElement;
