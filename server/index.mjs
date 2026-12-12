@@ -42,6 +42,7 @@ import { applyApprovedProposal, isErpWriteEnabled, revertExecution } from "./erp
 import { cancelImpactJob, getImpactJob, startImpactAnalysisJob } from "./impact-engine.mjs";
 import { analyzeProductWithMit } from "./mit.mjs";
 import { createOfficialRtcClient } from "./official-rtc.mjs";
+import { createAppUpdateChecker } from "./app-updates.mjs";
 import { approveProposal, createProposal, listProposals, rejectProposal } from "./proposals.mjs";
 import {
   auditProductsWithLocalNcm,
@@ -257,7 +258,7 @@ async function resolveEffectiveWriteState(dataDir, sess) {
   };
 }
 
-export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir, port = Number(process.env.WDTECH_FISCAL_PORT) || 3170 } = {}) {
+export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir, port = Number(process.env.WDTECH_FISCAL_PORT) || 3170, appUpdateChecker = createAppUpdateChecker() } = {}) {
   const commit = getGitCommit();
   let healthAnsgCache = { checkedAt: 0, connected: false, companyRazaoSocial: "", companyCnpj: "" };
   const sessionManager = createSessionManager();
@@ -312,10 +313,11 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       pathname === "/api/auth/login" ||
       pathname === "/api/auth/bootstrap" ||
       pathname === "/api/auth/logout" ||
-      pathname === "/api/health";
+      pathname === "/api/health" ||
+      pathname === "/api/app-update";
 
     // Impedir acesso externo enquanto a senha padrão estiver ativa ou antes do provisionamento do administrador
-    if (!directLocal && pathname.startsWith("/api/") && pathname !== "/api/auth/me" && pathname !== "/api/health" && !extCheck.allowed) {
+    if (!directLocal && pathname.startsWith("/api/") && pathname !== "/api/auth/me" && pathname !== "/api/health" && pathname !== "/api/app-update" && !extCheck.allowed) {
       return sendJson(res, 403, { error: extCheck.reason, externalAccessBlocked: true });
     }
 
@@ -331,7 +333,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       pathname !== "/api/auth/me" &&
       pathname !== "/api/auth/change-password" &&
       pathname !== "/api/auth/logout" &&
-      pathname !== "/api/health"
+      pathname !== "/api/health" &&
+      pathname !== "/api/app-update"
     ) {
       return sendJson(res, 403, { error: "Alteração obrigatória da senha padrão pendente no primeiro acesso.", mustChangePassword: true });
     }
@@ -627,6 +630,12 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       // === API ROUTES ===
+      if (pathname === "/api/app-update" && method === "GET") {
+        const currentVersion = await getAppVersion();
+        const updateStatus = await appUpdateChecker(currentVersion);
+        return sendJson(res, 200, updateStatus);
+      }
+
       if (pathname === "/api/health" && method === "GET") {
         const version = await getAppVersion();
         const config = await loadConfig(dataDir);
