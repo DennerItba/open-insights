@@ -4,6 +4,8 @@ on:
     branches:
       - feat/fiscal-pesquisa-oficial
       - fix/fiscal-validation-ready
+    tags:
+      - "v*"
   workflow_dispatch:
     paths:
       - "server/**"
@@ -118,6 +120,83 @@ jobs:
           $nodeLicense = Join-Path (Split-Path $node) 'LICENSE'
           if (Test-Path $nodeLicense) { Copy-Item $nodeLicense 'runtime\LICENSE' }
           else { Invoke-WebRequest -Uri ("https://raw.githubusercontent.com/nodejs/node/" + (node -v) + "/LICENSE") -OutFile 'runtime\LICENSE' }
+      - name: Validar versão e preparar nome do instalador para release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = (Get-Content 'package.json' -Raw | ConvertFrom-Json).version
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -ne "v$version") {
+            throw "Tag $tag não corresponde à versão $version do package.json."
+          }
+          $issPath = 'installer\\wdtech-fiscal-manager.iss'
+          $iss = Get-Content $issPath -Raw
+          $versionLine = '#define MyAppVersion "' + $version + '"'
+          $outputLine = 'OutputBaseFilename=WDTECH-Fiscal-Manager-Setup-' + $version
+          $iss = [regex]::Replace($iss, '(?m)^#define MyAppVersion ".*"          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar Inno Setup.' }
+          }
+          & $iscc 'installer\wdtech-fiscal-manager.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Falha na compilação do instalador.' }
+          $setup = Get-ChildItem 'release\*.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'Instalador não gerado.' }
+          Get-FileHash -Algorithm SHA256 $setup.FullName | Format-List | Out-File 'release\SHA256.txt'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WDTECH-Fiscal-Manager-Windows
+          path: |
+            release/*.exe
+            release/SHA256.txt
+          if-no-files-found: error
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows-installer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Baixar instalador compilado
+        uses: actions/download-artifact@v4
+        with:
+          name: WDTECH-Fiscal-Manager-Windows
+          path: release
+      - name: Publicar instalador na GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: WDTECH Fiscal Manager ${{ github.ref_name }}
+          files: |
+            release/*.exe
+            release/SHA256.txt
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          make_latest: true
+, $versionLine)
+          $iss = [regex]::Replace($iss, '(?m)^OutputBaseFilename=.*          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar Inno Setup.' }
+          }
+          & $iscc 'installer\wdtech-fiscal-manager.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Falha na compilação do instalador.' }
+          $setup = Get-ChildItem 'release\*.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'Instalador não gerado.' }
+          Get-FileHash -Algorithm SHA256 $setup.FullName | Format-List | Out-File 'release\SHA256.txt'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WDTECH-Fiscal-Manager-Windows
+          path: |
+            release/*.exe
+            release/SHA256.txt
+          if-no-files-found: error
+, $outputLine)
+          if ($iss -notmatch [regex]::Escape($versionLine) -or $iss -notmatch [regex]::Escape($outputLine)) {
+            throw 'Não foi possível atualizar a versão do instalador.'
+          }
+          Set-Content -LiteralPath $issPath -Value $iss -Encoding utf8
+
       - name: Compilar instalador Inno Setup
         shell: pwsh
         run: |
