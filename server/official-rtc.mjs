@@ -291,7 +291,7 @@ export function createOfficialRtcClient({ fetchImpl = fetch, timeoutMs = 8000 } 
     if (!allowedTypes.includes(documentType)) throw new Error("Tipo de documento XML não suportado.");
     if (!["grupo","nota"].includes(subtype)) throw new Error("Subtipo XML inválido. Use grupo ou nota.");
     if (typeof xml !== "string" || !xml.trim() || xml.length > 5_000_000) throw new Error("Informe um XML válido com até 5 MB.");
-    const out = await request("regular",regular + "/xml/validate",{query:{tipo:documentType,subtipo},body:xml,bodyType:"xml"});
+    const out = await request("regular",regular + "/xml/validate",{query:{tipo:documentType,subtipo:subtype},body:xml,bodyType:"xml"});
     if (typeof out.result !== "boolean") throw new Error("Contrato de validação XML inesperado.");
     return { valid:out.result, documentType, subtype, simulatedData:out.simulated, version:out.version };
   }
