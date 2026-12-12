@@ -1,0 +1,143 @@
+name: Gerar instalador WDTECH Fiscal Manager
+
+run-name: Instalador Windows · ${{ inputs.source_ref }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Branch ou commit que será compilado
+        required: true
+        default: fix/fiscal-validation-ready
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: wdtech-ci-disposable
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      WDTECH_TEST_PG_PASSWORD: wdtech-ci-disposable
+    steps:
+      - name: Checkout da versão selecionada
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Instalar dependências
+        run: npm ci
+      - name: Verificar TypeScript
+        run: npm run typecheck
+      - name: Executar testes automatizados
+        run: npm test
+      - name: Build de produção
+        run: npm run build
+
+  windows-installer:
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout da versão selecionada
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Instalar dependências
+        run: npm ci
+      - name: Verificar TypeScript
+        run: npm run typecheck
+      - name: Executar testes automatizados
+        run: npm test
+      - name: Build de produção
+        run: npm run build
+      - name: Configurar Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Compilar e iniciar calculadoras oficiais
+        shell: pwsh
+        run: |
+          ./scripts/setup-rfb-rtc.ps1 -Install
+          node --test server/official-rtc-live.test.mjs
+          if ($LASTEXITCODE -ne 0) {
+            Get-ChildItem (Join-Path $env:LOCALAPPDATA 'WDTECH\RTC-RFB') -Recurse -Filter 'stderr.log' | ForEach-Object { Get-Content $_.FullName -Tail 40 }
+            throw 'Falha nos testes HTTP reais das calculadoras oficiais.'
+          }
+      - name: Empacotar runtime e calculadoras para operação offline
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:LOCALAPPDATA 'WDTECH\RTC-RFB'
+          $engines = @(
+            @{Name='regular';Dir='regular-0d4b073da96d';Jar='api-regime-geral.jar'},
+            @{Name='simples';Dir='simples-a926d5a76095';Jar='api-simples-nacional.jar'}
+          )
+          foreach ($e in $engines) {
+            $source = Join-Path $root $e.Dir
+            $dest = Join-Path 'rtc-bundle' $e.Name
+            if (-not (Test-Path (Join-Path $source ('target\'+$e.Jar)))) { throw "JAR oficial ausente: $($e.Name)." }
+            New-Item -ItemType Directory -Force -Path (Join-Path $dest 'calculadora\db') | Out-Null
+            Copy-Item (Join-Path $source ('target\'+$e.Jar)) $dest
+            Copy-Item (Join-Path $source 'calculadora\db\calculadora-pro.db') (Join-Path $dest 'calculadora\db')
+            Copy-Item (Join-Path $source 'LICENSE') $dest
+          }
+          $javaDir = Join-Path (Get-Location).Path 'rtc-bundle\java'
+          New-Item -ItemType Directory -Force -Path $javaDir | Out-Null
+          Copy-Item (Join-Path $env:JAVA_HOME '*') $javaDir -Recurse -Force
+          if (-not (Test-Path (Join-Path $javaDir 'bin\java.exe'))) { throw 'Runtime Java não foi incluído no pacote.' }
+          New-Item -ItemType Directory -Force -Path 'runtime' | Out-Null
+          $node = (Get-Command node).Source
+          Copy-Item $node 'runtime\node.exe'
+          $nodeLicense = Join-Path (Split-Path $node) 'LICENSE'
+          if (Test-Path $nodeLicense) { Copy-Item $nodeLicense 'runtime\LICENSE' }
+          else { Invoke-WebRequest -Uri ("https://raw.githubusercontent.com/nodejs/node/" + (node -v) + "/LICENSE") -OutFile 'runtime\LICENSE' }
+          "Source ref: ${{ inputs.source_ref }}" | Out-File 'runtime\BUILD-INFO.txt'
+          "Commit: ${{ github.sha }}" | Out-File 'runtime\BUILD-INFO.txt' -Append
+      - name: Compilar instalador Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar Inno Setup.' }
+          }
+          & $iscc 'installer\wdtech-fiscal-manager.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Falha na compilação do instalador.' }
+          $setup = Get-ChildItem 'release\*.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'Instalador não gerado.' }
+          Get-FileHash -Algorithm SHA256 $setup.FullName | Format-List | Out-File 'release\SHA256.txt'
+          "Source ref: ${{ inputs.source_ref }}" | Out-File 'release\BUILD-INFO.txt'
+          "Commit: ${{ github.sha }}" | Out-File 'release\BUILD-INFO.txt' -Append
+      - name: Publicar instalador como artefato baixável
+        uses: actions/upload-artifact@v4
+        with:
+          name: WDTECH-Fiscal-Manager-Windows
+          path: |
+            release/*.exe
+            release/SHA256.txt
+            release/BUILD-INFO.txt
+          if-no-files-found: error
+          retention-days: 14
