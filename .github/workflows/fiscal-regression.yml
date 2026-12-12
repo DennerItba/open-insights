@@ -3,6 +3,8 @@ on:
   push:
     branches:
       - feat/fiscal-pesquisa-oficial
+      - fix/fiscal-validation-ready
+  workflow_dispatch:
     paths:
       - "server/**"
       - "scripts/**"
