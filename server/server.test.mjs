@@ -133,9 +133,9 @@ test("servidor HTTP local responde endpoints de saúde, configuração, sessão 
     const update = await updateRes.json();
     assert.equal(update.updateAvailable, true);
     assert.equal(update.message, "Existe uma atualização disponível");
-    assert.match(update.downloadUrl, /WDTECH-Fiscal-Manager-Setup-1\\.0\\.1\\.exe$/);
+    assert.ok(update.downloadUrl.endsWith("WDTECH-Fiscal-Manager-Setup-1.0.1.exe"));
 
-    const saveRes = await fetch(`${baseUrl}/api/config/save`,
+    const saveRes = await fetch(`${baseUrl}/api/config/save`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ host: "127.0.0.1", port: 5432, database: "ansg", user: "postgres", companyId: "1", companyName: "1 - Teste" }),
@@ -186,7 +186,7 @@ test("atualizador detecta versão superior publicada no GitHub e reutiliza o cac
   assert.equal(first.message, "Existe uma atualização disponível");
   assert.equal(first.latestVersion, "1.2.0");
   assert.equal(first.assetSize, 123456);
-  assert.match(first.downloadUrl, /releases\\/download\\/v1\\.2\\.0/);
+  assert.ok(first.downloadUrl.includes("/releases/download/v1.2.0/"));
 
   const sameVersion = await checker("1.2.0");
   assert.equal(sameVersion.updateAvailable, false);
