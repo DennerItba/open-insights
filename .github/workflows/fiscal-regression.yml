@@ -1,4 +1,5 @@
-name: WDTECH Fiscal Manager - regressão
+name: WDTECH Fiscal Manager - regressão e publicação
+
 on:
   push:
     branches:
@@ -7,17 +8,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
-    paths:
-      - "server/**"
-      - "scripts/**"
-      - "installer/**"
-      - "src/components/fiscal/**"
-      - "src/services/**"
-      - "tsconfig.json"
-      - "src/components/fiscal/views/**"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/fiscal-regression.yml"
+    inputs:
+      release_version:
+        description: "Versão semântica a publicar (deve ser igual ao package.json), por exemplo 1.0.1"
+        required: false
+        type: string
   pull_request:
     paths:
       - "server/**"
@@ -29,8 +24,10 @@ on:
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/fiscal-regression.yml"
+
 permissions:
   contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -111,7 +108,6 @@ jobs:
           }
           $javaDir = Join-Path (Get-Location).Path 'rtc-bundle\java'
           New-Item -ItemType Directory -Force -Path $javaDir | Out-Null
-          # Distribuição JDK completa para evitar dependência de instalação Java no cliente.
           Copy-Item (Join-Path $env:JAVA_HOME '*') $javaDir -Recurse -Force
           if (-not (Test-Path (Join-Path $javaDir 'bin\java.exe'))) { throw 'Runtime Java não foi incluído no pacote.' }
           New-Item -ItemType Directory -Force -Path 'runtime' | Out-Null
@@ -121,82 +117,30 @@ jobs:
           if (Test-Path $nodeLicense) { Copy-Item $nodeLicense 'runtime\LICENSE' }
           else { Invoke-WebRequest -Uri ("https://raw.githubusercontent.com/nodejs/node/" + (node -v) + "/LICENSE") -OutFile 'runtime\LICENSE' }
       - name: Validar versão e preparar nome do instalador para release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_version != '')
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
           $version = (Get-Content 'package.json' -Raw | ConvertFrom-Json).version
-          $tag = $env:GITHUB_REF_NAME
+          if ($env:RELEASE_VERSION) {
+            $tag = "v$($env:RELEASE_VERSION.TrimStart('v'))"
+          } else {
+            $tag = $env:GITHUB_REF_NAME
+          }
           if ($tag -ne "v$version") {
             throw "Tag $tag não corresponde à versão $version do package.json."
           }
-          $issPath = 'installer\\wdtech-fiscal-manager.iss'
+          $issPath = 'installer\wdtech-fiscal-manager.iss'
           $iss = Get-Content $issPath -Raw
           $versionLine = '#define MyAppVersion "' + $version + '"'
           $outputLine = 'OutputBaseFilename=WDTECH-Fiscal-Manager-Setup-' + $version
-          $iss = [regex]::Replace($iss, '(?m)^#define MyAppVersion ".*"          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup --yes --no-progress
-            if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar Inno Setup.' }
-          }
-          & $iscc 'installer\wdtech-fiscal-manager.iss'
-          if ($LASTEXITCODE -ne 0) { throw 'Falha na compilação do instalador.' }
-          $setup = Get-ChildItem 'release\*.exe' | Select-Object -First 1
-          if (-not $setup) { throw 'Instalador não gerado.' }
-          Get-FileHash -Algorithm SHA256 $setup.FullName | Format-List | Out-File 'release\SHA256.txt'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: WDTECH-Fiscal-Manager-Windows
-          path: |
-            release/*.exe
-            release/SHA256.txt
-          if-no-files-found: error
-
-  publish-release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: windows-installer
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Baixar instalador compilado
-        uses: actions/download-artifact@v4
-        with:
-          name: WDTECH-Fiscal-Manager-Windows
-          path: release
-      - name: Publicar instalador na GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: WDTECH Fiscal Manager ${{ github.ref_name }}
-          files: |
-            release/*.exe
-            release/SHA256.txt
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          make_latest: true
-, $versionLine)
-          $iss = [regex]::Replace($iss, '(?m)^OutputBaseFilename=.*          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup --yes --no-progress
-            if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar Inno Setup.' }
-          }
-          & $iscc 'installer\wdtech-fiscal-manager.iss'
-          if ($LASTEXITCODE -ne 0) { throw 'Falha na compilação do instalador.' }
-          $setup = Get-ChildItem 'release\*.exe' | Select-Object -First 1
-          if (-not $setup) { throw 'Instalador não gerado.' }
-          Get-FileHash -Algorithm SHA256 $setup.FullName | Format-List | Out-File 'release\SHA256.txt'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: WDTECH-Fiscal-Manager-Windows
-          path: |
-            release/*.exe
-            release/SHA256.txt
-          if-no-files-found: error
-, $outputLine)
+          $iss = [regex]::Replace($iss, '(?m)^#define MyAppVersion ".*"$', $versionLine)
+          $iss = [regex]::Replace($iss, '(?m)^OutputBaseFilename=.*$', $outputLine)
           if ($iss -notmatch [regex]::Escape($versionLine) -or $iss -notmatch [regex]::Escape($outputLine)) {
             throw 'Não foi possível atualizar a versão do instalador.'
           }
           Set-Content -LiteralPath $issPath -Value $iss -Encoding utf8
-
       - name: Compilar instalador Inno Setup
         shell: pwsh
         run: |
@@ -217,3 +161,28 @@ jobs:
             release/*.exe
             release/SHA256.txt
           if-no-files-found: error
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_version != '')
+    needs: windows-installer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Baixar instalador compilado
+        uses: actions/download-artifact@v4
+        with:
+          name: WDTECH-Fiscal-Manager-Windows
+          path: release
+      - name: Publicar instalador na GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_version != '' && format('v{0}', inputs.release_version) || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: WDTECH Fiscal Manager ${{ inputs.release_version != '' && format('v{0}', inputs.release_version) || github.ref_name }}
+          files: |
+            release/*.exe
+            release/SHA256.txt
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          make_latest: true
