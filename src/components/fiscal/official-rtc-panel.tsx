@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { localApi, type OfficialRtcInspection, type OfficialRtcCalculation, type OfficialRtcOperation } from "@/services/local-api";
+import { OfficialRtcExtendedTools } from "./official-rtc-extended-tools";
 
 type Props = { ncm: string; cst: string; cClassTrib: string; referenceDate: string; initial?: OfficialRtcInspection | null | undefined; onSelect?: (cst:string,cClassTrib:string)=>void };
 export function OfficialRtcPanel({ ncm, cst, cClassTrib, referenceDate, initial, onSelect }: Props) {
@@ -51,7 +52,30 @@ export function OfficialRtcPanel({ ncm, cst, cClassTrib, referenceDate, initial,
     }catch(e){setError(e instanceof Error?e.message:"Falha no cálculo RFB.");}
     finally{setBusy(false);}
   }
-  return <Card>
+  const extendedOperation: OfficialRtcOperation = {
+    ncm,
+    cst,
+    cClassTrib,
+    referenceDate,
+    documentType: doc,
+    baseCalculo: fields["baseCalculo"] || "",
+    uf: fields["uf"] || "",
+    municipio: fields["municipio"] || "",
+    quantidade: fields["quantidade"] || "",
+    unidade: fields["unidade"] || "",
+    cAtivSN: fields["cAtivSN"] || "",
+    pIBSSN: fields["pIBSSN"] || "",
+    pCBSSN: fields["pCBSSN"] || "",
+    valorImpostoSeletivo: fields["valorImpostoSeletivo"] || "",
+    aliquotasNominais: {
+      cbs: fields["cbs"] || "",
+      ibsEstadual: fields["ibsUf"] || "",
+      ibsMunicipal: fields["ibsMun"] || "",
+    },
+  };
+  const companyRegime = profile.data?.profile?.fiscalContext?.regime || null;
+
+  return <><Card>
     <CardHeader><CardTitle className="text-base">Calculadoras oficiais da Receita Federal</CardTitle><CardDescription>Validação do enquadramento informado e cálculo por operação, usando o regime e a vigência do ANSG. Sem envio de dados à nuvem.</CardDescription></CardHeader>
     <CardContent className="space-y-3">
       <div className="flex flex-wrap gap-3 text-xs">
@@ -87,5 +111,7 @@ export function OfficialRtcPanel({ ncm, cst, cClassTrib, referenceDate, initial,
       {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
       {calculation&&<div className="space-y-2 rounded border p-3"><p className="text-sm font-semibold">Resultado: {calculation.status} {calculation.simulatedData?"(simulado)":""}</p><p className="text-xs">{calculation.reason||"Resultado por operação. Não representa autorização automática para alterar a grade."}</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify({itens:calculation.items,total:calculation.total},null,2)}</pre></div>}
     </CardContent>
-  </Card>;
+  </Card>
+  <OfficialRtcExtendedTools referenceDate={referenceDate} regime={companyRegime} operation={extendedOperation} />
+  </>;
 }
