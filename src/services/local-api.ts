@@ -298,6 +298,29 @@ export type OfficialRtcOperation = {
   cAtivSN?: string; pIBSSN?: string; pCBSSN?: string; valorImpostoSeletivo?: string;
 };
 export type OfficialRtcCalculation = { engine: string; status: string; items: unknown[]; total?: unknown; simulatedData?: boolean; reason?: string };
+export type OfficialRtcXmlOperation = OfficialRtcOperation & { regime: string };
+export type OfficialRtcErrorDescription = { codigo: string; titulo: string; descricao: string };
+export type OfficialRtcLegalBasis = {
+  codigoClassificacaoTributaria?: string;
+  descricaoClassificacaoTributaria?: string;
+  codigoSituacaoTributaria?: string;
+  descricaoSituacaoTributaria?: string;
+  conjuntoTributo?: string;
+  texto?: string;
+  textoCurto?: string;
+  referenciaNormativa?: string;
+};
+export type OfficialRtcReferenceRate = { aliquotaReferencia?: number | string; aliquotaPropria?: number | string; formaAplicacao?: string };
+export type OfficialRtcReferenceRates = {
+  referenceDate: string;
+  uniao: { available: boolean; value: OfficialRtcReferenceRate | null; error?: string; status?: number | null };
+  uf: { available: boolean; value: OfficialRtcReferenceRate | null; error?: string; status?: number | null };
+  municipio: { available: boolean; value: OfficialRtcReferenceRate | null; error?: string; status?: number | null };
+  warnings: string[];
+};
+export type OfficialRtcXmlType = { nome: string; mnemonico: string; versaoNotaTecnica: string };
+export type OfficialRtcXmlResult = { documentType: string; xml: string; simulatedData: false; version?: string | null; calculation: unknown };
+export type OfficialRtcXmlValidation = { valid: boolean; documentType: string; subtype: string; simulatedData: boolean; version?: string | null };
 export type MitAnalysisResult = {
   produto: {
     id: string;
@@ -765,6 +788,24 @@ export const localApi = {
   getOfficialRtcCandidates: (payload: { ncm: string; referenceDate: string; documentType: "55" | "65"; cst?: string; query?: string }) =>
     requestJson<{ items: Array<{codigo:string;cst:string;descricao?:string;descricaoTratamentoTributario?:string}>; truncated:boolean; failed:number; reason:string }>("/api/rtc/official/candidates", { method: "POST", body: JSON.stringify(payload) }),
   calculateOfficialRtc: (payload: OfficialRtcOperation) => requestJson<OfficialRtcCalculation>("/api/rtc/official/calculate", { method: "POST", body: JSON.stringify(payload) }),
+  getOfficialRtcError: (engine: "regular" | "simples", code: string) =>
+    requestJson<OfficialRtcErrorDescription>(`/api/rtc/official/error?engine=${encodeURIComponent(engine)}&code=${encodeURIComponent(code)}`),
+  getOfficialRtcLegalBases: (referenceDate: string) =>
+    requestJson<{ referenceDate: string; items: OfficialRtcLegalBasis[]; simulatedData: boolean; version?: string | null }>(`/api/rtc/official/legal-bases?referenceDate=${encodeURIComponent(referenceDate)}`),
+  getOfficialRtcReferenceRates: (payload: { referenceDate: string; ufCode?: string; municipalityCode?: string }) => {
+    const query = new URLSearchParams({ referenceDate: payload.referenceDate });
+    if (payload.ufCode) query.set("ufCode", payload.ufCode);
+    if (payload.municipalityCode) query.set("municipalityCode", payload.municipalityCode);
+    return requestJson<OfficialRtcReferenceRates>(`/api/rtc/official/reference-rates?${query.toString()}`);
+  },
+  calculateOfficialRtcUnifiedBase: (payload: { kind: "nf-e" | "nfse"; payload: Record<string, unknown> }) =>
+    requestJson<Record<string, unknown> & { simulatedData?: boolean; version?: string | null }>("/api/rtc/official/base-unified", { method: "POST", body: JSON.stringify(payload) }),
+  getOfficialRtcXmlTypes: (action: "generate" | "validate" = "generate") =>
+    requestJson<OfficialRtcXmlType[]>(`/api/rtc/official/xml/types?action=${action}`),
+  generateOfficialRtcXml: (payload: OfficialRtcXmlOperation) =>
+    requestJson<OfficialRtcXmlResult>("/api/rtc/official/xml/generate", { method: "POST", body: JSON.stringify(payload) }),
+  validateOfficialRtcXml: (payload: { xml: string; documentType: string; subtype: "grupo" | "nota" }) =>
+    requestJson<OfficialRtcXmlValidation>("/api/rtc/official/xml/validate", { method: "POST", body: JSON.stringify(payload) }),
   analyzeMit: (payload: { query?: string; product?: Record<string, unknown>; referenceDate?: string }) =>
     requestJson<MitAnalysisResult>("/api/mit/analyze", { method: "POST", body: JSON.stringify(payload) }),
   startMassAudit: (referenceDate?: string) => requestJson<{ id: string; status: string; companyId: string }>("/api/audit/jobs", { method: "POST", body: JSON.stringify({ referenceDate }) }),
