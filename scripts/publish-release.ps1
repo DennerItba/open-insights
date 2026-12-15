@@ -20,21 +20,23 @@ Set-Location $root
 
 Write-Host "=== Publicando WDTECH Fiscal Manager v$Version em $Repo ===" -ForegroundColor Cyan
 
-# 1. Atualiza versão em package.json e installer/wdtech-fiscal-manager.iss
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+
+# 1. Atualiza versão em package.json e installer/wdtech-fiscal-manager.iss (UTF-8 sem BOM)
 $pkgPath = Join-Path $root "package.json"
-$pkgRaw = Get-Content $pkgPath -Raw -Encoding UTF8
+$pkgRaw = [System.IO.File]::ReadAllText($pkgPath, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
 $pkgUpdated = [regex]::Replace($pkgRaw, '("version"\s*:\s*)"[^"]+"', "`$1`"$Version`"", 1)
 if (-not $DryRun) {
-  Set-Content -Path $pkgPath -Value $pkgUpdated -Encoding UTF8 -NoNewline
+  [System.IO.File]::WriteAllText($pkgPath, $pkgUpdated, $utf8NoBom)
 }
 
 $issPath = Join-Path $root "installer\wdtech-fiscal-manager.iss"
 if (Test-Path $issPath) {
-  $issRaw = Get-Content $issPath -Raw -Encoding UTF8
+  $issRaw = [System.IO.File]::ReadAllText($issPath, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
   $issUpdated = [regex]::Replace($issRaw, '(#define MyAppVersion\s+)"[^"]+"', "`$1`"$Version`"", 1)
   $issUpdated = [regex]::Replace($issUpdated, '(OutputBaseFilename=WDTECH-Fiscal-Manager-Setup-)[^\r\n]+', "`$1$Version", 1)
   if (-not $DryRun) {
-    Set-Content -Path $issPath -Value $issUpdated -Encoding UTF8 -NoNewline
+    [System.IO.File]::WriteAllText($issPath, $issUpdated, $utf8NoBom)
   }
 }
 
@@ -105,7 +107,7 @@ foreach ($art in $artifacts) {
   $shaLines += "$h  $name"
 }
 $shaPath = Join-Path $releaseDir "SHA256.txt"
-Set-Content -Path $shaPath -Value ($shaLines -join "`r`n") -Encoding UTF8
+[System.IO.File]::WriteAllText($shaPath, ($shaLines -join "`r`n") + "`r`n", $utf8NoBom)
 $artifacts += $shaPath
 
 # 6. Publica Release estável no GitHub via gh CLI

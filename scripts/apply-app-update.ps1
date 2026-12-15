@@ -15,7 +15,8 @@ function Write-UpdateResult {
   try {
     $dir = Split-Path -Parent $ResultFile
     if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-    $Payload | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ResultFile -Encoding UTF8
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    [System.IO.File]::WriteAllText($ResultFile, ($Payload | ConvertTo-Json -Depth 4), $utf8NoBom)
   } catch {
     # Melhor esforço para registrar resultado
   }

@@ -16,7 +16,7 @@ DefaultDirName={localappdata}\Programs\WDTECH Fiscal Manager
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 OutputDir=..\release
-OutputBaseFilename=WDTECH-Fiscal-Manager-Setup-1.0.2
+$11.0.2
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
