@@ -286,8 +286,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   });
-  const body = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  const body = (await res.json().catch(() => ({}))) as { error?: string; authRequired?: boolean } & T;
   if (!res.ok) {
+    if (res.status === 401 && body.authRequired && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("wdtech:auth-required"));
+    }
     throw new Error(body.error || `Falha na requisição (HTTP ${res.status}).`);
   }
   return body as T;

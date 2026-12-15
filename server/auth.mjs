@@ -1,4 +1,5 @@
-import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -248,8 +249,59 @@ export async function changeOwnPassword({ userId, currentPassword, newPassword }
   };
 }
 
-export function createSessionManager() {
+function hashSessionToken(token) {
+  return createHash("sha256").update(String(token || "")).digest("hex");
+}
+
+export function createSessionManager({ dataDir = null } = {}) {
   const sessions = new Map();
+  const sessionsFile = dataDir ? join(dataDir, "auth-sessions.json") : null;
+
+  if (sessionsFile) {
+    try {
+      const parsed = JSON.parse(readFileSync(sessionsFile, "utf8"));
+      const now = Date.now();
+      for (const item of Array.isArray(parsed?.sessions) ? parsed.sessions : []) {
+        if (item && typeof item.tokenHash === "string" && Number(item.expiresAt) > now && ROLE_PERMISSIONS[item.role]) {
+          sessions.set(item.tokenHash, {
+            tokenHash: item.tokenHash,
+            userId: item.userId,
+            username: item.username,
+            operatorName: item.operatorName,
+            role: item.role,
+            roleLabel: ROLE_PERMISSIONS[item.role]?.label || item.role,
+            permissions: { ...ROLE_PERMISSIONS[item.role] },
+            mustChangePassword: Boolean(item.mustChangePassword),
+            createdAt: item.createdAt,
+            expiresAt: Number(item.expiresAt),
+          });
+        }
+      }
+    } catch {
+      // Ainda sem sessões persistidas
+    }
+  }
+
+  function persistSessions() {
+    if (!sessionsFile) return;
+    const now = Date.now();
+    const list = [];
+    for (const [tokenHash, sess] of sessions) {
+      if (sess.expiresAt > now) {
+        list.push({
+          tokenHash,
+          userId: sess.userId,
+          username: sess.username,
+          operatorName: sess.operatorName,
+          role: sess.role,
+          mustChangePassword: Boolean(sess.mustChangePassword),
+          createdAt: sess.createdAt,
+          expiresAt: sess.expiresAt,
+        });
+      }
+    }
+    void atomicWriteJson(sessionsFile, { schemaVersion: 1, sessions: list }).catch(() => {});
+  }
 
   function parseCookies(req) {
     const raw = String(req.headers.cookie || "");
@@ -266,16 +318,23 @@ export function createSessionManager() {
 
   function pruneExpired() {
     const now = Date.now();
-    for (const [token, sess] of sessions) {
-      if (sess.expiresAt <= now) sessions.delete(token);
+    let changed = false;
+    for (const [tokenHash, sess] of sessions) {
+      if (sess.expiresAt <= now) {
+        sessions.delete(tokenHash);
+        changed = true;
+      }
     }
+    if (changed) persistSessions();
   }
 
   function issueSessionForUser(user) {
     pruneExpired();
     const token = randomBytes(32).toString("hex");
+    const tokenHash = hashSessionToken(token);
     const session = {
       token,
+      tokenHash,
       userId: user.id,
       username: user.username,
       operatorName: user.displayName,
@@ -286,14 +345,15 @@ export function createSessionManager() {
       createdAt: new Date().toISOString(),
       expiresAt: Date.now() + SESSION_TTL_MS,
     };
-    sessions.set(token, session);
+    sessions.set(tokenHash, session);
+    persistSessions();
     return session;
   }
 
-  async function login({ username, password, dataDir = getDataDir() }) {
+  async function login({ username, password, dataDir: loginDataDir = dataDir || getDataDir() }) {
     pruneExpired();
     const uname = String(username || "").trim().toLowerCase();
-    const store = await loadAuthUsersStore(dataDir);
+    const store = await loadAuthUsersStore(loginDataDir);
     const user = store.users.find((u) => u.username === uname);
     if (!user || !user.active || !verifyPassword(password, user.passwordHash)) {
       throw new Error("Usuário ou senha inválidos.");
@@ -306,27 +366,35 @@ export function createSessionManager() {
     const cookies = parseCookies(req);
     const token = cookies[SESSION_COOKIE];
     if (!token) return null;
-    const sess = sessions.get(token);
+    const tokenHash = hashSessionToken(token);
+    const sess = sessions.get(tokenHash);
     if (!sess) return null;
     if (sess.expiresAt <= Date.now()) {
-      sessions.delete(token);
+      sessions.delete(tokenHash);
+      persistSessions();
       return null;
     }
     return sess;
   }
 
   function markPasswordChanged(userId) {
+    let changed = false;
     for (const sess of sessions.values()) {
       if (sess.userId === userId) {
         sess.mustChangePassword = false;
+        changed = true;
       }
     }
+    if (changed) persistSessions();
   }
 
   function logoutRequest(req) {
     const cookies = parseCookies(req);
     const token = cookies[SESSION_COOKIE];
-    if (token) sessions.delete(token);
+    if (token) {
+      sessions.delete(hashSessionToken(token));
+      persistSessions();
+    }
   }
 
   function buildSetCookieHeader(token, req, { clear = false } = {}) {

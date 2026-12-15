@@ -166,6 +166,14 @@ export function FiscalManagerApp() {
     },
   });
 
+  useEffect(() => {
+    const onAuthRequired = () => {
+      void queryClient.invalidateQueries({ queryKey: ["local", "auth-me"] });
+    };
+    window.addEventListener("wdtech:auth-required", onAuthRequired);
+    return () => window.removeEventListener("wdtech:auth-required", onAuthRequired);
+  }, [queryClient]);
+
   const appUpdateQuery = useQuery({
     queryKey: ["local", "app-update"],
     queryFn: () => localApi.getAppUpdate(false),

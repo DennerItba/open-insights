@@ -48,10 +48,18 @@ test("Provisionamento seguro sem senha fixa pública, hash scrypt, RBAC e sessõ
       /já foi concluído/,
     );
 
-    const mgr = createSessionManager();
+    const mgr = createSessionManager({ dataDir: dir });
     const adminSess = await mgr.login({ username: "admin", password: "AdminSecure#2026", dataDir: dir });
     assert.equal(adminSess.role, "administrador");
     await assert.rejects(mgr.login({ username: "admin", password: "wrong", dataDir: dir }), /inválidos/);
+
+    // Sessão persistida com hash SHA-256 sobrevive ao reinício do servidor sem gravar token puro
+    await new Promise((r) => setTimeout(r, 40));
+    const sessionsFileRaw = await readFile(join(dir, "auth-sessions.json"), "utf8");
+    assert.ok(!sessionsFileRaw.includes(adminSess.token), "Token puro não deve ser gravado em disco");
+    const mgrAfterRestart = createSessionManager({ dataDir: dir });
+    const restored = mgrAfterRestart.getSessionFromRequest({ headers: { cookie: `wdtech_session=${adminSess.token}` } });
+    assert.equal(restored?.username, "admin");
 
     // Criação de usuário individual com perfil Analista Fiscal
     const created = await createAuthUser(

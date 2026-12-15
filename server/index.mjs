@@ -265,7 +265,7 @@ async function resolveEffectiveWriteState(dataDir, sess) {
 export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir, port = Number(process.env.WDTECH_FISCAL_PORT) || 3170, appUpdateChecker = createAppUpdateChecker() } = {}) {
   const commit = getGitCommit();
   let healthAnsgCache = { checkedAt: 0, connected: false, companyRazaoSocial: "", companyCnpj: "" };
-  const sessionManager = createSessionManager();
+  const sessionManager = createSessionManager({ dataDir });
   const officialRtc = createOfficialRtcClient();
   const tunnelManager = createTunnelManager({ port, dataDir });
 
