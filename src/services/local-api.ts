@@ -19,8 +19,12 @@ export type AppUpdateStatus = {
   currentVersion: string;
   latestVersion: string | null;
   updateAvailable: boolean;
+  canAutoApply?: boolean;
   message?: string | null;
   downloadUrl: string | null;
+  packageName?: string | null;
+  packageUrl?: string | null;
+  packageSize?: number | null;
   releaseUrl: string;
   releaseNotes: string;
   publishedAt: string | null;
@@ -30,6 +34,34 @@ export type AppUpdateStatus = {
   errorReason?: string | null;
   noStableRelease?: boolean;
   checkFailed?: boolean;
+};
+
+export type InAppUpdateJob = {
+  id: string;
+  status: "running" | "restarting" | "failed";
+  stage: "checking" | "downloading" | "verifying" | "extracting" | "applying" | "restarting" | "failed";
+  stageLabel: string;
+  progress: number;
+  currentVersion: string;
+  targetVersion: string | null;
+  downloadedBytes: number;
+  totalBytes: number;
+  sha256: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+};
+
+export type InAppUpdateStatusResponse = {
+  job: InAppUpdateJob | null;
+  lastResult: {
+    ok: boolean;
+    rolledBack?: boolean;
+    version: string;
+    appliedAt: string;
+    error?: string;
+    message?: string;
+  } | null;
 };
 
 export type LocalSession = {
@@ -735,6 +767,8 @@ export type SystemDiagnostics = {
 export const localApi = {
   health: () => requestJson<HealthInfo>("/api/health"),
   getAppUpdate: (force = false) => requestJson<AppUpdateStatus>(force ? "/api/app-update?force=1" : "/api/app-update"),
+  applyAppUpdate: () => requestJson<InAppUpdateJob>("/api/app-update/apply", { method: "POST" }),
+  getAppUpdateStatus: () => requestJson<InAppUpdateStatusResponse>("/api/app-update/status"),
   getSession: () => requestJson<LocalSession>("/api/session"),
   saveSession: (payload: { operatorName: string; role: LocalSession["role"] }) =>
     requestJson<LocalSession>("/api/session", { method: "POST", body: JSON.stringify(payload) }),

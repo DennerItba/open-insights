@@ -27,7 +27,7 @@ import { ProductsHubView, type ProductsHubTab } from "@/components/fiscal/views/
 import { SettingsView } from "@/components/fiscal/views/settings-view";
 import { SimulatorTablesHubView, type SimulatorHubTab } from "@/components/fiscal/views/simulator-tables-hub-view";
 import { Button } from "@/components/ui/button";
-import { localApi } from "@/services/local-api";
+import { localApi, type InAppUpdateJob } from "@/services/local-api";
 
 const THEME_KEY = "wdtech.fiscal.theme";
 const MODULE_IDS = FISCAL_MODULES.map((module) => module.id);
@@ -177,6 +177,93 @@ export function FiscalManagerApp() {
 
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
+  const [inAppJob, setInAppJob] = useState<InAppUpdateJob | null>(null);
+
+  const isAdminUser = authMeQuery.data?.user?.role === "administrador";
+
+  const handleApplyInAppUpdate = useCallback(async () => {
+    if (applyingUpdate) return;
+    setApplyingUpdate(true);
+    setDismissedUpdateVersion(null);
+    try {
+      const started = await localApi.applyAppUpdate();
+      setInAppJob(started);
+      const targetVersion = started.targetVersion || appUpdateQuery.data?.latestVersion || null;
+
+      // Polling em tempo real durante download/SHA-256/extração/reinício
+      let restartingReached = false;
+      for (let i = 0; i < 160; i += 1) {
+        await new Promise((r) => window.setTimeout(r, 500));
+        try {
+          const st = await localApi.getAppUpdateStatus();
+          if (st.job) {
+            setInAppJob(st.job);
+            if (st.job.status === "failed") {
+              toast.error("Falha ao aplicar atualização", {
+                description: st.job.error || "A versão anterior foi preservada.",
+              });
+              setApplyingUpdate(false);
+              return;
+            }
+            if (st.job.status === "restarting") {
+              restartingReached = true;
+            }
+          }
+          if (restartingReached || st.lastResult?.version === targetVersion) {
+            const h = await localApi.health().catch(() => null);
+            if (h?.ok && targetVersion && h.version === targetVersion) {
+              toast.success(`Sistema atualizado para v${targetVersion}!`, {
+                description: "Recarregando a interface na nova versão...",
+              });
+              window.setTimeout(() => window.location.reload(), 900);
+              return;
+            }
+          }
+        } catch {
+          // Queda esperada durante os ~2s em que o servidor reinicia na nova versão
+          restartingReached = true;
+          setInAppJob((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: "restarting",
+                  stage: "restarting",
+                  stageLabel: `Reiniciando servidor na versão v${targetVersion || ""}...`,
+                  progress: 96,
+                }
+              : prev,
+          );
+          const h = await localApi.health().catch(() => null);
+          if (h?.ok && (!targetVersion || h.version === targetVersion)) {
+            toast.success(`Sistema atualizado para v${h.version}!`, {
+              description: "Recarregando a interface na nova versão...",
+            });
+            window.setTimeout(() => window.location.reload(), 900);
+            return;
+          }
+        }
+      }
+
+      // Verifica se houve rollback automático
+      const finalSt = await localApi.getAppUpdateStatus().catch(() => null);
+      if (finalSt?.lastResult?.rolledBack) {
+        toast.warning("Atualização revertida automaticamente", {
+          description: finalSt.lastResult.message || "A versão anterior foi restaurada com segurança.",
+        });
+      } else {
+        toast.info("Atualização em finalização", {
+          description: "Recarregue a página (Ctrl + F5) para carregar a nova versão.",
+        });
+      }
+      setApplyingUpdate(false);
+    } catch (err) {
+      toast.error("Não foi possível iniciar a atualização automática", {
+        description: err instanceof Error ? err.message : "Erro ao acionar o atualizador.",
+      });
+      setApplyingUpdate(false);
+    }
+  }, [applyingUpdate, appUpdateQuery.data?.latestVersion]);
 
   const handleCheckUpdates = useCallback(async () => {
     if (checkingUpdate) return;
@@ -184,15 +271,25 @@ export function FiscalManagerApp() {
     try {
       const fresh = await localApi.getAppUpdate(true);
       queryClient.setQueryData(["local", "app-update"], fresh);
-      if (fresh.updateAvailable && fresh.latestVersion && fresh.downloadUrl) {
+      if (fresh.updateAvailable && fresh.latestVersion && (fresh.canAutoApply || fresh.downloadUrl)) {
         setDismissedUpdateVersion(null);
+        const canAuto = Boolean(fresh.canAutoApply && isAdminUser);
         toast.info(`Nova versão disponível: v${fresh.latestVersion}`, {
-          description: `Versão instalada: v${fresh.currentVersion}. Clique para baixar o instalador.`,
+          description: canAuto
+            ? `Versão instalada: v${fresh.currentVersion}. Atualize em 1 clique direto pelo sistema.`
+            : `Versão instalada: v${fresh.currentVersion}. Clique para baixar o instalador.`,
           duration: 20000,
-          action: {
-            label: "Baixar atualização",
-            onClick: () => window.open(fresh.downloadUrl!, "_blank", "noopener,noreferrer"),
-          },
+          action: canAuto
+            ? {
+                label: "Atualizar agora",
+                onClick: () => void handleApplyInAppUpdate(),
+              }
+            : fresh.downloadUrl
+              ? {
+                  label: "Baixar atualização",
+                  onClick: () => window.open(fresh.downloadUrl!, "_blank", "noopener,noreferrer"),
+                }
+              : undefined,
         });
       } else if (fresh.checkFailed) {
         toast.warning("Não foi possível verificar atualizações agora", {
@@ -216,7 +313,7 @@ export function FiscalManagerApp() {
     } finally {
       setCheckingUpdate(false);
     }
-  }, [checkingUpdate, queryClient]);
+  }, [checkingUpdate, handleApplyInAppUpdate, isAdminUser, queryClient]);
 
   const [portalUrl, setPortalUrl] = useState("");
   const isHostedPortal = window.location.hostname.endsWith(".vercel.app");
@@ -246,20 +343,29 @@ export function FiscalManagerApp() {
 
   useEffect(() => {
     const update = appUpdateQuery.data;
-    const downloadUrl = update?.downloadUrl;
-    if (!update?.updateAvailable || !update.latestVersion || !downloadUrl) return;
+    if (!update?.updateAvailable || !update.latestVersion || (!update.canAutoApply && !update.downloadUrl)) return;
     if (notifiedAppUpdateVersion.current === update.latestVersion) return;
 
     notifiedAppUpdateVersion.current = update.latestVersion;
+    const canAuto = Boolean(update.canAutoApply && isAdminUser);
     toast.info("Existe uma atualização disponível", {
-      description: `A versão ${update.latestVersion} está disponível. Versão instalada: ${update.currentVersion}.`,
+      description: canAuto
+        ? `A versão v${update.latestVersion} está pronta para atualização rápida direto pelo sistema (atual: v${update.currentVersion}).`
+        : `A versão v${update.latestVersion} está disponível. Versão instalada: v${update.currentVersion}.`,
       duration: 20000,
-      action: {
-        label: "Baixar atualização",
-        onClick: () => window.open(downloadUrl, "_blank", "noopener,noreferrer"),
-      },
+      action: canAuto
+        ? {
+            label: "Atualizar agora",
+            onClick: () => void handleApplyInAppUpdate(),
+          }
+        : update.downloadUrl
+          ? {
+              label: "Baixar atualização",
+              onClick: () => window.open(update.downloadUrl!, "_blank", "noopener,noreferrer"),
+            }
+          : undefined,
     });
-  }, [appUpdateQuery.data]);
+  }, [appUpdateQuery.data, handleApplyInAppUpdate, isAdminUser]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -442,22 +548,41 @@ export function FiscalManagerApp() {
         </nav>
 
         <div className="space-y-2 border-t border-sidebar-border px-2.5 py-3 text-[11px] text-sidebar-foreground/75">
-          {appUpdateQuery.data?.updateAvailable && appUpdateQuery.data.latestVersion && appUpdateQuery.data.downloadUrl && (
-            <button
-              type="button"
-              onClick={() => {
-                setDismissedUpdateVersion(null);
-                window.open(appUpdateQuery.data!.downloadUrl!, "_blank", "noopener,noreferrer");
-              }}
-              title={`Baixar nova versão v${appUpdateQuery.data.latestVersion}`}
-              className={`flex w-full items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-2 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-500 ${
-                collapsed ? "px-1" : ""
-              }`}
-            >
-              <Download className="size-3.5 shrink-0" />
-              {!collapsed && <span className="truncate">Nova v{appUpdateQuery.data.latestVersion}</span>}
-            </button>
-          )}
+          {appUpdateQuery.data?.updateAvailable &&
+            appUpdateQuery.data.latestVersion &&
+            (appUpdateQuery.data.canAutoApply || appUpdateQuery.data.downloadUrl) && (
+              <button
+                type="button"
+                disabled={applyingUpdate}
+                onClick={() => {
+                  setDismissedUpdateVersion(null);
+                  if (appUpdateQuery.data?.canAutoApply && isAdminUser) {
+                    void handleApplyInAppUpdate();
+                  } else if (appUpdateQuery.data?.downloadUrl) {
+                    window.open(appUpdateQuery.data.downloadUrl, "_blank", "noopener,noreferrer");
+                  }
+                }}
+                title={
+                  appUpdateQuery.data.canAutoApply && isAdminUser
+                    ? `Atualizar agora para v${appUpdateQuery.data.latestVersion} direto pelo sistema`
+                    : `Baixar nova versão v${appUpdateQuery.data.latestVersion}`
+                }
+                className={`flex w-full items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-2 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-70 ${
+                  collapsed ? "px-1" : ""
+                }`}
+              >
+                {applyingUpdate ? (
+                  <RefreshCw className="size-3.5 shrink-0 animate-spin" />
+                ) : (
+                  <Download className="size-3.5 shrink-0" />
+                )}
+                {!collapsed && (
+                  <span className="truncate">
+                    {applyingUpdate ? "Atualizando..." : `Atualizar v${appUpdateQuery.data.latestVersion}`}
+                  </span>
+                )}
+              </button>
+            )}
           <button
             type="button"
             disabled={checkingUpdate}
@@ -579,64 +704,116 @@ export function FiscalManagerApp() {
 
         {appUpdateQuery.data?.updateAvailable &&
           appUpdateQuery.data.latestVersion &&
-          appUpdateQuery.data.downloadUrl &&
-          dismissedUpdateVersion !== appUpdateQuery.data.latestVersion && (
+          (appUpdateQuery.data.canAutoApply || appUpdateQuery.data.downloadUrl) &&
+          (applyingUpdate || dismissedUpdateVersion !== appUpdateQuery.data.latestVersion) && (
             <div
               role="status"
               className="border-b border-emerald-500/30 bg-emerald-600/10 px-4 py-2.5 text-xs text-foreground sm:px-6"
             >
-              <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <Sparkles className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  <p className="min-w-0">
-                    <strong className="font-semibold text-emerald-800 dark:text-emerald-300">
-                      Nova versão disponível: v{appUpdateQuery.data.latestVersion}
-                    </strong>{" "}
-                    <span className="text-muted-foreground">
-                      (instalada: v{appUpdateQuery.data.currentVersion}
-                      {appUpdateQuery.data.assetSize
-                        ? ` · ${(appUpdateQuery.data.assetSize / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`
-                        : ""}
-                      )
-                    </span>
-                    {appUpdateQuery.data.releaseNotes && (
-                      <span className="ml-2 hidden text-muted-foreground md:inline">
-                        — {appUpdateQuery.data.releaseNotes.split(/\r?\n/).find((l) => l.trim())?.slice(0, 110)}
+              <div className="mx-auto max-w-7xl space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Sparkles className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <p className="min-w-0">
+                      <strong className="font-semibold text-emerald-800 dark:text-emerald-300">
+                        Nova versão disponível: v{appUpdateQuery.data.latestVersion}
+                      </strong>{" "}
+                      <span className="text-muted-foreground">
+                        (instalada: v{appUpdateQuery.data.currentVersion}
+                        {appUpdateQuery.data.canAutoApply && appUpdateQuery.data.packageSize
+                          ? ` · pacote rápido ${(appUpdateQuery.data.packageSize / (1024 * 1024)).toFixed(2).replace(".", ",")} MB`
+                          : appUpdateQuery.data.assetSize
+                            ? ` · ${(appUpdateQuery.data.assetSize / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`
+                            : ""}
+                        )
                       </span>
+                      {appUpdateQuery.data.releaseNotes && !applyingUpdate && (
+                        <span className="ml-2 hidden text-muted-foreground md:inline">
+                          — {appUpdateQuery.data.releaseNotes.split(/\r?\n/).find((l) => l.trim())?.slice(0, 110)}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {appUpdateQuery.data.canAutoApply && isAdminUser ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={applyingUpdate}
+                        className="h-7 gap-1.5 bg-emerald-600 px-3 text-xs text-white hover:bg-emerald-700"
+                        onClick={() => void handleApplyInAppUpdate()}
+                      >
+                        {applyingUpdate ? (
+                          <RefreshCw className="size-3.5 animate-spin" />
+                        ) : (
+                          <Download className="size-3.5" />
+                        )}
+                        {applyingUpdate ? "Atualizando..." : "Atualizar agora"}
+                      </Button>
+                    ) : (
+                      appUpdateQuery.data.downloadUrl && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-7 gap-1.5 bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700"
+                          onClick={() => window.open(appUpdateQuery.data!.downloadUrl!, "_blank", "noopener,noreferrer")}
+                        >
+                          <Download className="size-3.5" />
+                          Baixar atualização
+                        </Button>
+                      )
                     )}
-                  </p>
+                    {appUpdateQuery.data.canAutoApply && appUpdateQuery.data.downloadUrl && !applyingUpdate && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs"
+                        title="Baixar instalador completo (.exe) para instalar em outro computador"
+                        onClick={() => window.open(appUpdateQuery.data!.downloadUrl!, "_blank", "noopener,noreferrer")}
+                      >
+                        Instalador .exe
+                      </Button>
+                    )}
+                    {appUpdateQuery.data.releaseUrl && !applyingUpdate && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 gap-1 px-2 text-xs"
+                        onClick={() => window.open(appUpdateQuery.data!.releaseUrl, "_blank", "noopener,noreferrer")}
+                      >
+                        Notas <ExternalLink className="size-3" />
+                      </Button>
+                    )}
+                    {!applyingUpdate && (
+                      <button
+                        type="button"
+                        onClick={() => setDismissedUpdateVersion(appUpdateQuery.data!.latestVersion)}
+                        className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                        aria-label="Ocultar aviso de atualização"
+                        title="Ocultar aviso (permanece disponível no rodapé do menu)"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="h-7 gap-1.5 bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700"
-                    onClick={() => window.open(appUpdateQuery.data!.downloadUrl!, "_blank", "noopener,noreferrer")}
-                  >
-                    <Download className="size-3.5" />
-                    Baixar atualização
-                  </Button>
-                  {appUpdateQuery.data.releaseUrl && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-7 gap-1 px-2 text-xs"
-                      onClick={() => window.open(appUpdateQuery.data!.releaseUrl, "_blank", "noopener,noreferrer")}
-                    >
-                      Notas <ExternalLink className="size-3" />
-                    </Button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setDismissedUpdateVersion(appUpdateQuery.data!.latestVersion)}
-                    className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                    aria-label="Ocultar aviso de atualização"
-                    title="Ocultar aviso (permanece disponível no rodapé do menu)"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                </div>
+
+                {applyingUpdate && inAppJob && (
+                  <div className="space-y-1 pt-0.5">
+                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span>{inAppJob.stageLabel}</span>
+                      <span className="font-mono tabular-nums">{inAppJob.progress}%</span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-emerald-950/15 dark:bg-emerald-100/15">
+                      <div
+                        className="h-full bg-emerald-600 transition-all duration-300"
+                        style={{ width: `${inAppJob.progress}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

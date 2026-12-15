@@ -46,7 +46,7 @@ import { applyApprovedProposal, isErpWriteEnabled, revertExecution } from "./erp
 import { cancelImpactJob, getImpactJob, startImpactAnalysisJob } from "./impact-engine.mjs";
 import { analyzeProductWithMit } from "./mit.mjs";
 import { createOfficialRtcClient } from "./official-rtc.mjs";
-import { createAppUpdateChecker } from "./app-updates.mjs";
+import { createAppUpdateChecker, getInAppUpdateStatus, startInAppUpdate } from "./app-updates.mjs";
 import { approveProposal, createProposal, listProposals, rejectProposal } from "./proposals.mjs";
 import {
   auditProductsWithLocalNcm,
@@ -318,7 +318,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       pathname === "/api/auth/bootstrap" ||
       pathname === "/api/auth/logout" ||
       pathname === "/api/health" ||
-      pathname === "/api/app-update";
+      pathname === "/api/app-update" ||
+      pathname === "/api/app-update/status";
 
     // Impedir acesso externo enquanto a senha padrão estiver ativa ou antes do provisionamento do administrador
     if (!directLocal && pathname.startsWith("/api/") && pathname !== "/api/auth/me" && pathname !== "/api/health" && pathname !== "/api/app-update" && !extCheck.allowed) {
@@ -639,6 +640,38 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const force = url.searchParams.get("force") === "1" || url.searchParams.get("force") === "true";
         const updateStatus = await appUpdateChecker(currentVersion, { force });
         return sendJson(res, 200, updateStatus);
+      }
+
+      if (pathname === "/api/app-update/status" && method === "GET") {
+        const status = await getInAppUpdateStatus(dataDir);
+        return sendJson(res, 200, status);
+      }
+
+      if (pathname === "/api/app-update/apply" && method === "POST") {
+        if (!authSess || authSess.role !== "administrador") {
+          return sendJson(res, 403, { error: "Apenas usuários com perfil Administrador podem aplicar atualizações do sistema." });
+        }
+        const currentVersion = await getAppVersion();
+        const job = startInAppUpdate({
+          checker: appUpdateChecker,
+          currentVersion,
+          appRoot: projectRoot,
+          dataDir,
+          port: Number(port) || 3170,
+          onCompleted: async ({ currentVersion: fromVer, targetVersion: toVer, sha256 }) => {
+            await appendAuditLog(
+              {
+                category: "sistema",
+                action: "aplicar_atualizacao_app",
+                actor: authSess.operatorName || authSess.username,
+                message: `Atualização in-app iniciada de v${fromVer} para v${toVer} (SHA-256 ${sha256.slice(0, 12)}…).`,
+                meta: { fromVersion: fromVer, toVersion: toVer, sha256 },
+              },
+              dataDir,
+            );
+          },
+        });
+        return sendJson(res, 202, job);
       }
 
       if (pathname === "/api/health" && method === "GET") {
