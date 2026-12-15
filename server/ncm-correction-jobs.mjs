@@ -81,8 +81,10 @@ export function computeNcmCorrectionSummary(items = [], totalProdutos = items.le
   let pendenciasRevisao = 0;
   let produtosBloqueados = 0;
   let produtosLiberadosIbsCbs = 0;
+  let corrigidosNaLista = 0;
 
   for (const it of items) {
+    if (it.corrigidoEm) corrigidosNaLista += 1;
     if (it.situacao === NCM_TREATMENT_LEVELS.VALIDADO) {
       ncmsValidos += 1;
       if (it.liberadoParaIbsCbs) produtosLiberadosIbsCbs += 1;
@@ -106,11 +108,77 @@ export function computeNcmCorrectionSummary(items = [], totalProdutos = items.le
     ncmsIncorretos,
     ncmsAusentes,
     correcoesIdentificadas,
-    correcoesRealizadas,
+    correcoesRealizadas: Math.max(correcoesRealizadas, corrigidosNaLista),
     pendenciasRevisao,
     produtosBloqueados,
     produtosLiberadosIbsCbs,
   };
+}
+
+export async function syncLatestNcmAnalysisAfterApply({
+  companyId,
+  applyResults = [],
+  dataDir = getDataDir(),
+}) {
+  const succeededList = (Array.isArray(applyResults) ? applyResults : []).filter(
+    (r) => r && r.ok === true && r.dryRun !== true && r.productId && r.afterNcm,
+  );
+  if (succeededList.length === 0) return null;
+
+  const existing = await loadLatestNcmAnalysis(companyId, dataDir);
+  if (!existing || !Array.isArray(existing.items)) return null;
+
+  const byProductId = new Map(succeededList.map((r) => [String(r.productId), r]));
+  const nowIso = new Date().toISOString();
+  let updatedCount = 0;
+
+  const nextItems = existing.items.map((item) => {
+    const applied = byProductId.get(String(item.productId));
+    if (!applied) return item;
+    updatedCount += 1;
+    const beforeNcm = String(applied.beforeNcm ?? item.ncmAtual ?? "").trim();
+    const afterNcm = String(applied.afterNcm || "").trim();
+    const officialDesc = String(applied.officialDescription || item.descricaoOficialSugerido || item.descricaoOficialAtual || "").trim();
+    const ibsApplied = applied.ibsCbsExecution?.status === "aplicado";
+
+    return {
+      ...item,
+      ncmAnterior: beforeNcm,
+      ncmAtual: afterNcm,
+      ncmSugerido: afterNcm,
+      descricaoOficialAtual: officialDesc,
+      descricaoOficialSugerido: officialDesc,
+      ncmAusenteAnsg: false,
+      situacao: NCM_TREATMENT_LEVELS.VALIDADO,
+      defects: [],
+      liberadoParaIbsCbs: true,
+      permiteCorrecaoMassa: false,
+      corrigidoEm: nowIso,
+      cstAtual: ibsApplied && applied.ibsCbsExecution?.cst ? applied.ibsCbsExecution.cst : item.cstAtual,
+      cClassTribAtual: ibsApplied && applied.ibsCbsExecution?.cClassTrib ? applied.ibsCbsExecution.cClassTrib : item.cClassTribAtual,
+      cstSugerido: applied.postIbsCbs?.cst || item.cstSugerido,
+      cClassTribSugerido: applied.postIbsCbs?.cClassTrib || item.cClassTribSugerido,
+      fundamentoLegal: applied.postIbsCbs?.fundamentoLegal || item.fundamentoLegal,
+      motivo: `NCM corrigido no ANSG (${beforeNcm || "Ausente"} → ${afterNcm}) e confirmado via releitura no PostgreSQL.`,
+    };
+  });
+
+  if (updatedCount === 0) return existing;
+
+  const nextSummary = computeNcmCorrectionSummary(
+    nextItems,
+    Number(existing.summary?.totalProdutos || nextItems.length),
+    0,
+  );
+
+  const persisted = {
+    ...existing,
+    updatedAt: nowIso,
+    summary: nextSummary,
+    items: nextItems,
+  };
+  await atomicWriteJson(getLatestAnalysisPath(companyId, dataDir), persisted);
+  return persisted;
 }
 
 // Regras de enquadramento IBS/CBS (LC 214/2025) aplicadas SOMENTE sobre NCM já validado/corrigido
@@ -528,17 +596,42 @@ export function startNcmAnalysisJob({
         }
       }
 
-      // Ordenar: defeituosos / pendentes primeiro para ação rápida do operador
-      const priority = {
-        [NCM_TREATMENT_LEVELS.CORRECAO_SEGURA]: 0,
-        [NCM_TREATMENT_LEVELS.REVISAO_NECESSARIA]: 1,
-        [NCM_TREATMENT_LEVELS.BLOQUEADO]: 2,
-        [NCM_TREATMENT_LEVELS.VALIDADO]: 3,
-      };
-      preliminary.sort((a, b) => (priority[a.situacao] ?? 9) - (priority[b.situacao] ?? 9) || Number(a.productId) - Number(b.productId));
+      // Preservar histórico visual de itens já corrigidos cujo NCM atual no ANSG segue igual ao corrigido
+      const previousAnalysis = await loadLatestNcmAnalysis(companyId, dataDir);
+      const prevById = new Map((previousAnalysis?.items || []).map((it) => [String(it.productId), it]));
+      for (const item of preliminary) {
+        const prev = prevById.get(String(item.productId));
+        if (prev?.corrigidoEm && item.situacao === NCM_TREATMENT_LEVELS.VALIDADO && prev.ncmAtual === item.ncmAtual) {
+          item.corrigidoEm = prev.corrigidoEm;
+          item.ncmAnterior = prev.ncmAnterior || "";
+        }
+      }
 
-      job.items = preliminary;
-      job.summary = computeNcmCorrectionSummary(preliminary, fetched.rows.length, 0);
+      // Se foi reanálise parcial (produtos selecionados) e já existe análise completa salva, mesclar em vez de sobrescrever tudo
+      let finalItems = preliminary;
+      let finalTotal = fetched.rows.length;
+      if (Array.isArray(productIds) && productIds.length > 0 && previousAnalysis?.items?.length) {
+        const updatedMap = new Map(preliminary.map((it) => [String(it.productId), it]));
+        const merged = previousAnalysis.items.map((oldItem) => updatedMap.get(String(oldItem.productId)) || oldItem);
+        const existingSet = new Set(previousAnalysis.items.map((it) => String(it.productId)));
+        for (const it of preliminary) {
+          if (!existingSet.has(String(it.productId))) merged.push(it);
+        }
+        finalItems = merged;
+        finalTotal = Math.max(Number(previousAnalysis.summary?.totalProdutos || merged.length), merged.length);
+      } else {
+        // Ordenar: defeituosos / pendentes primeiro para ação rápida do operador
+        const priority = {
+          [NCM_TREATMENT_LEVELS.CORRECAO_SEGURA]: 0,
+          [NCM_TREATMENT_LEVELS.REVISAO_NECESSARIA]: 1,
+          [NCM_TREATMENT_LEVELS.BLOQUEADO]: 2,
+          [NCM_TREATMENT_LEVELS.VALIDADO]: 3,
+        };
+        finalItems.sort((a, b) => (priority[a.situacao] ?? 9) - (priority[b.situacao] ?? 9) || Number(a.productId) - Number(b.productId));
+      }
+
+      job.items = finalItems;
+      job.summary = computeNcmCorrectionSummary(finalItems, finalTotal, 0);
       job.percent = 100;
       job.stage = "Análise de NCM concluída";
       job.detail = `${job.summary.ncmsValidos} válido(s) · ${job.summary.ncmsIncorretos + job.summary.ncmsAusentes} com divergência · ${job.summary.produtosLiberadosIbsCbs} liberado(s) para IBS/CBS`;
@@ -554,7 +647,7 @@ export function startNcmAnalysisJob({
         regimePolicy: job.regimePolicy,
         ncmTableStatus: job.ncmTableStatus,
         summary: job.summary,
-        items: preliminary,
+        items: finalItems,
       };
       await atomicWriteJson(getLatestAnalysisPath(companyId, dataDir), persisted);
 
@@ -929,6 +1022,14 @@ export async function executeNcmCorrectionItems({
       failed,
       currentProductId: null,
     });
+  }
+
+  if (!dryRun && succeeded > 0) {
+    await syncLatestNcmAnalysisAfterApply({
+      companyId,
+      applyResults: results,
+      dataDir,
+    }).catch(() => {});
   }
 
   return {

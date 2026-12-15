@@ -64,7 +64,7 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
   // Jobs ativos (análise ou aplicação)
   const [activeJob, setActiveJob] = useState<NcmAnalysisJobView | NcmApplyJobView | null>(null);
   const [syncingNcm, setSyncingNcm] = useState(false);
-  const [appliedCountSession, setAppliedCountSession] = useState(0);
+  const [recentlyCorrectedIds, setRecentlyCorrectedIds] = useState<string[]>([]);
   const [lastApplyReport, setLastApplyReport] = useState<NcmApplyJobView["result"] | null>(null);
 
   // Painel de pesquisa detalhada de um produto
@@ -129,18 +129,28 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
     const dq = descFilter.trim().toLowerCase();
     return items.filter((it) => {
       if (categoryFilter !== "TODAS" && it.categoria !== categoryFilter) return false;
-      if (statusFilter === "PENDENCIAS") {
-        if (it.situacao !== "REVISAO_NECESSARIA" && it.situacao !== "BLOQUEADO") return false;
+      const isRecentlyCorrected = recentlyCorrectedIds.includes(it.productId);
+      if (statusFilter === "CORRIGIDOS") {
+        if (!it.corrigidoEm) return false;
+      } else if (statusFilter === "PENDENCIAS") {
+        if (!isRecentlyCorrected && it.situacao !== "REVISAO_NECESSARIA" && it.situacao !== "BLOQUEADO") return false;
       } else if (statusFilter === "DIVERGENTES") {
-        if (it.situacao === "VALIDADO") return false;
+        if (!isRecentlyCorrected && it.situacao === "VALIDADO") return false;
       } else if (statusFilter === "AUSENTES") {
-        if (it.ncmAtual) return false;
+        if (!isRecentlyCorrected && it.ncmAtual) return false;
       } else if (statusFilter === "LIBERADOS") {
         if (!it.liberadoParaIbsCbs) return false;
       } else if (statusFilter !== "TODOS" && it.situacao !== statusFilter) {
+        if (!isRecentlyCorrected || statusFilter === "VALIDADO") return false;
+      }
+      if (
+        nq &&
+        !it.ncmAtual.includes(nq) &&
+        !it.ncmSugerido.includes(nq) &&
+        !(it.ncmAnterior || "").includes(nq)
+      ) {
         return false;
       }
-      if (nq && !it.ncmAtual.includes(nq) && !it.ncmSugerido.includes(nq)) return false;
       if (
         dq &&
         !it.descricao.toLowerCase().includes(dq) &&
@@ -151,7 +161,7 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
       }
       return true;
     });
-  }, [items, categoryFilter, ncmFilter, descFilter, statusFilter]);
+  }, [items, categoryFilter, ncmFilter, descFilter, statusFilter, recentlyCorrectedIds]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -174,13 +184,29 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
         if (job.status === "completed") {
           if (job.type === "apply" && job.result) {
             setLastApplyReport(job.result);
-            setAppliedCountSession((prev) => prev + job.result!.succeeded);
+            const correctedIds = job.result.results
+              .filter((r) => r.ok && !r.dryRun)
+              .map((r) => String(r.productId));
+            if (correctedIds.length > 0) {
+              setRecentlyCorrectedIds((prev) => [...new Set([...prev, ...correctedIds])]);
+              setNcmOverrides((prev) => {
+                const next = { ...prev };
+                for (const id of correctedIds) delete next[id];
+                return next;
+              });
+              setSelectedIds((prev) => prev.filter((id) => !correctedIds.includes(id)));
+              setApprovedIds((prev) => prev.filter((id) => !correctedIds.includes(id)));
+            }
             toast.success(
               `Processamento concluído: ${job.result.succeeded} corrigido(s), ${job.result.failed} falha(s)${job.result.ibsCbsUpdated ? `, ${job.result.ibsCbsUpdated} IBS/CBS atualizado(s)` : ""}.`,
             );
+            if (researchTarget && correctedIds.includes(researchTarget.product.productId)) {
+              void handleResearchProduct(researchTarget.product.productId, researchCustomQuery);
+            }
           } else {
             toast.success(job.detail || "Análise de NCM concluída.");
           }
+          await queryClient.refetchQueries({ queryKey: ["local", "ncm-correction-latest"] });
           await queryClient.invalidateQueries({ queryKey: ["local"] });
         } else if (job.status === "cancelled") {
           toast.info("Processamento cancelado pelo operador.");
@@ -364,12 +390,7 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
         applyIbsCbsAfter,
       });
       setActiveJob(started);
-      pollJob(started.jobId, async () => {
-        setSelectedIds([]);
-        setApprovedIds([]);
-        // Reanalisa os produtos alterados para refletir imediatamente os dados gravados no PostgreSQL
-        await queryClient.invalidateQueries({ queryKey: ["local"] });
-      });
+      pollJob(started.jobId);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Falha ao executar correção no ANSG.");
     }
@@ -403,6 +424,18 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
       if (!ok) return;
       await localApi.applyRevert(executionId);
       toast.success(`Atualização ${executionId.slice(0, 8)} restaurada com sucesso no ANSG.`);
+      setRecentlyCorrectedIds([]);
+      const correctedInTable = items.filter((it) => Boolean(it.corrigidoEm)).map((it) => it.productId);
+      if (correctedInTable.length > 0) {
+        const started = await localApi.startNcmCorrectionAnalysis({
+          productIds: correctedInTable,
+          referenceDate,
+        });
+        setActiveJob(started);
+        pollJob(started.jobId);
+      } else {
+        await queryClient.refetchQueries({ queryKey: ["local", "ncm-correction-latest"] });
+      }
       await queryClient.invalidateQueries({ queryKey: ["local"] });
       await backupsQuery.refetch();
     } catch (err) {
@@ -482,7 +515,7 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
           { label: "NCMs incorretos", value: summary.ncmsIncorretos, filter: "DIVERGENTES", cls: "text-amber-600 dark:text-amber-400" },
           { label: "NCMs ausentes", value: summary.ncmsAusentes, filter: "AUSENTES", cls: "text-destructive" },
           { label: "Correções identificadas", value: summary.correcoesIdentificadas, filter: "CORRECAO_SEGURA", cls: "text-primary" },
-          { label: "Correções realizadas", value: summary.correcoesRealizadas + appliedCountSession, filter: "TODOS", cls: "text-emerald-600 dark:text-emerald-400" },
+          { label: "Correções realizadas", value: summary.correcoesRealizadas, filter: "CORRIGIDOS", cls: "text-emerald-600 dark:text-emerald-400" },
           { label: "Pendências de revisão", value: summary.pendenciasRevisao, filter: "REVISAO_NECESSARIA", cls: "text-amber-600 dark:text-amber-400" },
           { label: "Produtos bloqueados", value: summary.produtosBloqueados, filter: "BLOQUEADO", cls: "text-destructive" },
           { label: "Liberados para IBS/CBS", value: summary.produtosLiberadosIbsCbs, filter: "LIBERADOS", cls: "text-emerald-600 dark:text-emerald-400" },
@@ -491,6 +524,7 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
             key={kpi.label}
             type="button"
             onClick={() => {
+              setRecentlyCorrectedIds([]);
               setStatusFilter(kpi.filter);
               setPage(1);
             }}
@@ -836,6 +870,7 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
               className="h-9 rounded-md border border-input bg-background px-2.5 text-xs"
               value={statusFilter}
               onChange={(e) => {
+                setRecentlyCorrectedIds([]);
                 setStatusFilter(e.target.value);
                 setPage(1);
               }}
@@ -847,6 +882,7 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
               <option value="BLOQUEADO">BLOQUEADO</option>
               <option value="PENDENCIAS">Pendências (Revisão + Bloqueados)</option>
               <option value="AUSENTES">NCM Ausente</option>
+              <option value="CORRIGIDOS">Corrigidos ({summary.correcoesRealizadas})</option>
               <option value="VALIDADO">VALIDADO</option>
               <option value="LIBERADOS">Liberados para IBS/CBS</option>
             </select>
@@ -918,10 +954,22 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
                   pageItems.map((it) => {
                     const isSelected = selectedIds.includes(it.productId);
                     const isApproved = approvedIds.includes(it.productId);
+                    const isCorrected = Boolean(it.corrigidoEm);
                     const targetNcm = getEffectiveTargetNcm(it);
                     const meta = SITUATION_META[it.situacao];
                     return (
-                      <tr key={it.productId} className={isApproved ? "bg-emerald-500/10" : isSelected ? "bg-primary/5" : ""}>
+                      <tr
+                        key={it.productId}
+                        className={
+                          isCorrected
+                            ? "bg-emerald-500/10"
+                            : isApproved
+                              ? "bg-emerald-500/10"
+                              : isSelected
+                                ? "bg-primary/5"
+                                : ""
+                        }
+                      >
                         <td className="px-2 py-2">
                           <input
                             type="checkbox"
@@ -936,13 +984,28 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
                           {it.categoria && <p className="text-[10px] text-muted-foreground">{it.categoria}</p>}
                         </td>
                         <td className="px-2 py-2 font-mono">
-                          <span className={it.situacao !== "VALIDADO" ? "font-bold text-destructive" : ""}>
+                          <span
+                            className={
+                              isCorrected
+                                ? "font-bold text-emerald-700 dark:text-emerald-400"
+                                : it.situacao !== "VALIDADO"
+                                  ? "font-bold text-destructive"
+                                  : ""
+                            }
+                          >
                             {it.ncmAtual || "Ausente"}
                           </span>
+                          {isCorrected && (
+                            <p className="text-[10px] text-muted-foreground line-through">
+                              Antes: {it.ncmAnterior || "Ausente"}
+                            </p>
+                          )}
                         </td>
                         <td className="px-2 py-2">
                           {it.situacao === "VALIDADO" ? (
-                            <span className="font-mono text-emerald-700 dark:text-emerald-400">{it.ncmSugerido}</span>
+                            <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                              {isCorrected ? `✓ ${it.ncmAtual}` : it.ncmSugerido}
+                            </span>
                           ) : (
                             <input
                               className="h-7 w-24 rounded border border-input bg-background px-1.5 font-mono text-xs"
@@ -976,7 +1039,13 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
                             <Badge variant={meta.variant} className="w-fit text-[10px]">
                               {meta.label}
                             </Badge>
-                            {isApproved && (
+                            {isCorrected && (
+                              <Badge variant="default" className="w-fit gap-1 bg-emerald-600 text-[10px] text-white">
+                                <CheckCircle2 className="size-3" />
+                                CORRIGIDO
+                              </Badge>
+                            )}
+                            {isApproved && !isCorrected && (
                               <Badge variant="default" className="w-fit bg-emerald-600 text-[10px] text-white">
                                 Aprovado
                               </Badge>
@@ -984,7 +1053,7 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
                           </div>
                         </td>
                         <td className="px-2 py-2 text-right">
-                          <div className="flex justify-end gap-1">
+                          <div className="flex items-center justify-end gap-1">
                             <Button
                               type="button"
                               size="sm"
@@ -996,17 +1065,24 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
                             >
                               <Search className="size-3" />
                             </Button>
-                            {it.situacao !== "VALIDADO" && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="secondary"
-                                className="h-7 px-2 text-[11px]"
-                                disabled={!canApplyNow || isJobRunning || !/^\d{8}$/.test(targetNcm)}
-                                onClick={() => void handleIndividualCorrect(it, false)}
-                              >
-                                Corrigir
-                              </Button>
+                            {isCorrected ? (
+                              <span className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                                <CheckCircle2 className="size-3" />
+                                Corrigido
+                              </span>
+                            ) : (
+                              it.situacao !== "VALIDADO" && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  className="h-7 px-2 text-[11px]"
+                                  disabled={!canApplyNow || isJobRunning || !/^\d{8}$/.test(targetNcm)}
+                                  onClick={() => void handleIndividualCorrect(it, false)}
+                                >
+                                  Corrigir
+                                </Button>
+                              )
                             )}
                           </div>
                         </td>

@@ -1565,8 +1565,10 @@ export type NcmCorrectionItem = {
   fabricante?: string;
   unidade?: string;
   idNcmAtual: string | null;
+  ncmAnterior?: string;
   ncmAtual: string;
   ncmSugerido: string;
+  corrigidoEm?: string;
   descricaoOficialAtual: string;
   descricaoOficialSugerido: string;
   hierarquia?: string[];

@@ -14,6 +14,8 @@ import {
   evaluatePostNcmIbsCbsRecommendation,
   executeNcmCorrectionItems,
   exportNcmCorrectionCsv,
+  loadLatestNcmAnalysis,
+  syncLatestNcmAnalysisAfterApply,
 } from "./ncm-correction-jobs.mjs";
 import {
   assessProductNcm,
@@ -601,5 +603,119 @@ test("PostgreSQL descartável: correção individual/massa, NCM ausente em tb_nc
     await adminSql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {});
     await adminSql.end({ timeout: 3 }).catch(() => {});
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test("Motor NCM: syncLatestNcmAnalysisAfterApply atualiza snapshot salvo com NCM corrigido e indicadores", async () => {
+  const tmpDir = await mkdtemp(join(tmpdir(), "wdtech-ncm-sync-"));
+  try {
+    const dir = join(tmpDir, "ncm-correction");
+    await mkdir(dir, { recursive: true });
+    const initialItems = [
+      {
+        productId: "1001",
+        ean: "7891000100103",
+        descricao: "ARROZ TIPO 1 5KG",
+        categoria: "ALIMENTOS",
+        idNcmAtual: "5",
+        ncmAtual: "00000000",
+        ncmSugerido: "10063021",
+        descricaoOficialAtual: "",
+        descricaoOficialSugerido: "Arroz semibranqueado ou branqueado",
+        ncmAusenteAnsg: false,
+        situacao: NCM_TREATMENT_LEVELS.CORRECAO_SEGURA,
+        defects: [NCM_DEFECT_CODES.ZERADO],
+        motivo: "NCM zerado",
+        fundamentoLegal: "Tabela NCM Oficial",
+        evidencias: [],
+        alternativas: [],
+        liberadoParaIbsCbs: false,
+        permiteCorrecaoMassa: true,
+        cstAtual: "",
+        cClassTribAtual: "",
+        cstSugerido: "",
+        cClassTribSugerido: "",
+      },
+      {
+        productId: "1002",
+        ean: "",
+        descricao: "BOBINA TERMICA 80MM",
+        categoria: "PAPELARIA",
+        idNcmAtual: "9",
+        ncmAtual: "48119090",
+        ncmSugerido: "48119090",
+        descricaoOficialAtual: "Outros papéis e cartões",
+        descricaoOficialSugerido: "Outros papéis e cartões",
+        ncmAusenteAnsg: false,
+        situacao: NCM_TREATMENT_LEVELS.VALIDADO,
+        defects: [],
+        motivo: "Válido",
+        fundamentoLegal: "Tabela NCM Oficial",
+        evidencias: [],
+        alternativas: [],
+        liberadoParaIbsCbs: true,
+        permiteCorrecaoMassa: false,
+        cstAtual: "000",
+        cClassTribAtual: "000001",
+        cstSugerido: "000",
+        cClassTribSugerido: "000001",
+      },
+    ];
+    await writeFile(
+      join(dir, "company-1-latest.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        companyId: "1",
+        referenceDate: REF_DATE,
+        analyzedAt: new Date().toISOString(),
+        summary: computeNcmCorrectionSummary(initialItems, 2, 0),
+        items: initialItems,
+      }),
+      "utf8",
+    );
+
+    await syncLatestNcmAnalysisAfterApply({
+      companyId: "1",
+      dataDir: tmpDir,
+      applyResults: [
+        {
+          productId: "1001",
+          ok: true,
+          dryRun: false,
+          beforeNcm: "00000000",
+          afterNcm: "10063021",
+          officialDescription: "Arroz semibranqueado ou branqueado",
+          postIbsCbs: {
+            elegivel: true,
+            cst: "200",
+            cClassTrib: "200003",
+            fundamentoLegal: "Cesta Básica Nacional — LC 214/2025",
+          },
+          ibsCbsExecution: {
+            status: "aplicado",
+            cst: "200",
+            cClassTrib: "200003",
+          },
+        },
+      ],
+    });
+
+    const refreshed = await loadLatestNcmAnalysis("1", tmpDir);
+    assert.ok(refreshed);
+    const updated = refreshed.items.find((x) => x.productId === "1001");
+    assert.equal(updated.ncmAnterior, "00000000");
+    assert.equal(updated.ncmAtual, "10063021");
+    assert.equal(updated.ncmSugerido, "10063021");
+    assert.equal(updated.situacao, NCM_TREATMENT_LEVELS.VALIDADO);
+    assert.equal(updated.liberadoParaIbsCbs, true);
+    assert.equal(updated.cstAtual, "200");
+    assert.equal(updated.cClassTribAtual, "200003");
+    assert.ok(updated.corrigidoEm);
+    assert.equal(refreshed.summary.ncmsValidos, 2);
+    assert.equal(refreshed.summary.ncmsIncorretos, 0);
+    assert.equal(refreshed.summary.correcoesRealizadas, 1);
+    assert.equal(refreshed.summary.produtosLiberadosIbsCbs, 2);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
   }
 });
