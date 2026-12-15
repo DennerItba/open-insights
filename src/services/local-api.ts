@@ -1197,6 +1197,63 @@ export const localApi = {
       "/api/connector/rotate-token",
       { method: "POST" },
     ),
+  getProductShareImpact: (productId: string) =>
+    requestJson<{ productId: string; companyId: string; sharedCompaniesCount: number; sharedCompanies: string[]; scopeHash: string }>(
+      "/api/ansg/product-share-impact",
+      { method: "POST", body: JSON.stringify({ productId }) },
+    ),
+  getNcmCorrectionPolicy: () => requestJson<{ policy: NcmPreflightPolicy }>("/api/ncm-correction/policy"),
+  saveNcmCorrectionPolicy: (policy: Partial<NcmPreflightPolicy>) =>
+    requestJson<{ ok: boolean; policy: NcmPreflightPolicy }>("/api/ncm-correction/policy", {
+      method: "PUT",
+      body: JSON.stringify({ policy }),
+    }),
+  getNcmCorrectionLatest: () => requestJson<NcmCorrectionLatestResponse>("/api/ncm-correction/latest"),
+  startNcmCorrectionAnalysis: (payload: { productIds?: string[]; referenceDate?: string } = {}) =>
+    requestJson<NcmAnalysisJobView>("/api/ncm-correction/jobs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getNcmCorrectionJob: (jobId: string) =>
+    requestJson<NcmAnalysisJobView | NcmApplyJobView>(`/api/ncm-correction/jobs/${encodeURIComponent(jobId)}`),
+  cancelNcmCorrectionJob: (jobId: string) =>
+    requestJson<NcmAnalysisJobView | NcmApplyJobView>(`/api/ncm-correction/jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: "POST",
+    }),
+  researchProductNcm: (payload: { productId: string; customQuery?: string; referenceDate?: string }) =>
+    requestJson<NcmResearchResponse>("/api/ncm-correction/research", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  applyNcmCorrections: (payload: {
+    items: Array<{
+      productId: string;
+      targetNcm: string;
+      descricao?: string;
+      categoria?: string;
+      ean?: string;
+      legalBasis?: string;
+      allowCreateMissingNcm?: boolean;
+      authorizedProductScope?: string;
+      authorizedGradeScope?: string;
+    }>;
+    referenceDate?: string;
+    dryRun?: boolean;
+    operatorApproved: boolean;
+    allowCreateMissingNcm?: boolean;
+    saveAsApprovedRule?: boolean;
+    applyIbsCbsAfter?: boolean;
+  }) =>
+    requestJson<NcmApplyJobView>("/api/ncm-correction/apply", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getApprovedNcmRules: () => requestJson<{ total: number; rules: ApprovedNcmRuleItem[] }>("/api/ncm-correction/rules"),
+  getNcmCorrectionExportUrl: (format: "csv" | "json" = "csv") => {
+    const base = getConnectorBaseUrl();
+    const path = `/api/ncm-correction/export?format=${format}`;
+    return base ? `${base}${path}` : path;
+  },
 };
 
 export type AuthUser = {
@@ -1427,6 +1484,15 @@ export type NereusConfigTribGenerateResponse = {
   rfbValidacaoAtiva: boolean;
   paresValidadosRfb: number;
   totalProdutosAtivos: number;
+  produtosElegiveisIbsCbs?: number;
+  bloqueadosPorNcmCount?: number;
+  bloqueadosPorNcmAmostra?: Array<{
+    idProd: string;
+    descricao: string;
+    ean: string;
+    ncm: string;
+    motivo: string;
+  }>;
   perfilEmpresa: {
     id: string;
     razao: string;
@@ -1460,4 +1526,200 @@ export type NereusConfigTribJobView = {
   elapsedMs: number;
   result: NereusConfigTribGenerateResponse | null;
   error: string | null;
+};
+
+export type NcmTreatmentLevel = "VALIDADO" | "CORRECAO_SEGURA" | "REVISAO_NECESSARIA" | "BLOQUEADO";
+
+export type NcmPreflightPolicy = {
+  schemaVersion: number;
+  validateNcmBeforeIbsCbs: boolean;
+  autoSyncOfficialNcm: boolean;
+  autoResearchNcmSuggestions: boolean;
+  allowBulkCorrectionWithApproval: boolean;
+  consultEntryXmlDocuments: boolean;
+  blockIbsCbsOnInvalidNcm: boolean;
+  mandatoryBackupBeforeWrite: boolean;
+  recordAuditHistory: boolean;
+  revalidateAfterWrite: boolean;
+};
+
+export type NcmCandidateAlternative = {
+  code: string;
+  formatted?: string;
+  description: string;
+  validFrom: string;
+  validTo: string;
+  act?: string;
+  hierarchy?: string[];
+  source: string;
+  evidenciaTipo?: string;
+  inAnsg?: boolean;
+};
+
+export type NcmCorrectionItem = {
+  productId: string;
+  ean: string;
+  descricao: string;
+  categoria: string;
+  marca?: string;
+  fabricante?: string;
+  unidade?: string;
+  idNcmAtual: string | null;
+  ncmAtual: string;
+  ncmSugerido: string;
+  descricaoOficialAtual: string;
+  descricaoOficialSugerido: string;
+  hierarquia?: string[];
+  ncmAusenteAnsg: boolean;
+  situacao: NcmTreatmentLevel;
+  defects: string[];
+  motivo: string;
+  fundamentoLegal: string;
+  evidencias: Array<{ tipo: string; auxiliar: boolean; valor: string; nota: string }>;
+  alternativas: NcmCandidateAlternative[];
+  liberadoParaIbsCbs: boolean;
+  permiteCorrecaoMassa: boolean;
+  sharedCompaniesCount?: number;
+  idGradeTrib?: string;
+  cstAtual: string;
+  cClassTribAtual: string;
+  cstSugerido: string;
+  cClassTribSugerido: string;
+};
+
+export type NcmCorrectionSummary = {
+  totalProdutos: number;
+  produtosAnalisados: number;
+  ncmsValidos: number;
+  ncmsIncorretos: number;
+  ncmsAusentes: number;
+  correcoesIdentificadas: number;
+  correcoesRealizadas: number;
+  pendenciasRevisao: number;
+  produtosBloqueados: number;
+  produtosLiberadosIbsCbs: number;
+};
+
+export type NcmAnalysisSnapshot = {
+  schemaVersion: number;
+  companyId: string;
+  referenceDate: string;
+  analyzedAt: string;
+  company: { id: string; razao: string; fantasia: string; cnpj: string; crt: number | null } | null;
+  regimePolicy: NereusRegimePolicy | null;
+  ncmTableStatus: NcmStatus | null;
+  summary: NcmCorrectionSummary;
+  items: NcmCorrectionItem[];
+};
+
+export type NcmCorrectionLatestResponse = {
+  available: boolean;
+  analysis: NcmAnalysisSnapshot | null;
+  ncmTableStatus: NcmStatus;
+  policy: NcmPreflightPolicy;
+  erpWriteEnabled: boolean;
+  canCurrentUserExecute: boolean;
+  blockReasons: string[];
+};
+
+export type NcmAnalysisJobView = {
+  jobId: string;
+  type: "analysis";
+  companyId: string;
+  status: "running" | "completed" | "failed" | "cancelled";
+  percent: number;
+  stage: string;
+  detail: string;
+  processed: number;
+  total: number;
+  startedAt: string;
+  finishedAt: string | null;
+  elapsedMs: number;
+  company: NcmAnalysisSnapshot["company"];
+  regimePolicy: NereusRegimePolicy | null;
+  ncmTableStatus: NcmStatus | null;
+  summary: NcmCorrectionSummary;
+  items: NcmCorrectionItem[];
+  error: string | null;
+};
+
+export type NcmApplyItemResult = {
+  productId: string;
+  ok: boolean;
+  dryRun: boolean;
+  beforeNcm?: string;
+  afterNcm?: string;
+  targetNcm?: string;
+  officialDescription?: string;
+  executionId?: string | null;
+  postIbsCbs?: {
+    elegivel: boolean;
+    cst: string;
+    cClassTrib: string;
+    nomeClassTrib: string;
+    reducaoIbs: number | null;
+    reducaoCbs: number | null;
+    fundamentoLegal: string;
+  };
+  ibsCbsExecution?: {
+    status: string;
+    executionId?: string | null;
+    cst?: string;
+    cClassTrib?: string;
+    message: string;
+  } | null;
+  message?: string;
+  error?: string;
+};
+
+export type NcmApplyJobView = {
+  jobId: string;
+  type: "apply";
+  companyId: string;
+  status: "running" | "completed" | "failed" | "cancelled";
+  percent: number;
+  stage: string;
+  detail: string;
+  processed: number;
+  total: number;
+  succeeded: number;
+  failed: number;
+  startedAt: string;
+  finishedAt: string | null;
+  elapsedMs: number;
+  result: {
+    ok: boolean;
+    dryRun: boolean;
+    total: number;
+    processed: number;
+    succeeded: number;
+    failed: number;
+    ibsCbsUpdated: number;
+    ibsCbsPendingApproval: number;
+    results: NcmApplyItemResult[];
+  } | null;
+  error: string | null;
+};
+
+export type NcmResearchResponse = {
+  product: NcmCorrectionItem;
+  company: NcmAnalysisSnapshot["company"];
+  regimePolicy: NereusRegimePolicy | null;
+  xmlEvidence: { ncms: Array<{ ncm: string; count: number; lastDocDate: string; chaveNfe: string; xProd: string }> } | null;
+};
+
+export type ApprovedNcmRuleItem = {
+  id: string;
+  companyId: string;
+  descricaoNormalizada: string;
+  categoriaNormalizada: string;
+  ean: string;
+  targetNcm: string;
+  officialDescription: string;
+  legalBasis: string;
+  validFrom: string;
+  validTo: string;
+  approvedBy: string;
+  approvedAt: string;
+  active: boolean;
 };

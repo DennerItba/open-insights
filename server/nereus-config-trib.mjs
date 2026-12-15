@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { loadSavedCompanyProfile } from "./company-profile.mjs";
 import { REGIME_IDS, resolveFiscalRegime } from "./fiscal-regime.mjs";
 import { normalizePositiveBigIntId } from "./ids.mjs";
+import { getNcmStatus, loadLocalNcm, syncOfficialNcm } from "./ncm.mjs";
+import { normalizeNcm } from "../src/services/fiscal-local-core.js";
 import { getDataDir } from "./store.mjs";
 
 const RFB_REGULAR_ORIGIN = "http://127.0.0.1:8080";
@@ -593,6 +595,7 @@ export async function generateNereusConfigTrib(
                  COALESCE(TRIM(p.descricao), '') AS descricao,
                  p.id_ncm::text AS id_ncm,
                  COALESCE(TRIM(n.codigo), '') AS ncm_codigo,
+                 COALESCE(UPPER(TRIM(n.valida)), 'SIM') AS ncm_valida,
                  COALESCE((SELECT e.ean13 FROM public.eq_prod_ean e WHERE e.id_prod = p.id_prod ORDER BY e.id_prod_ean ASC LIMIT 1), '') AS ean13,
                  com.id_grade_trib::text AS id_grade_trib,
                  COALESCE(
@@ -638,10 +641,68 @@ export async function generateNereusConfigTrib(
       snapshot.existingConfigs.map((c) => [`${c.id_cst_ibs_cbs}|${c.id_classtrib}`, c.id_config_trib]),
     );
 
+    // Etapa 1.5: Validação obrigatória de NCM contra tabela oficial (Siscomex/Classif)
+    emit(10, "Validando NCMs contra a tabela oficial Siscomex/Classif", "Verificando vigência e integridade dos NCMs antes de IBS/CBS...");
+    let officialNcmByCode = null;
+    try {
+      const ncmSt = await getNcmStatus(dataDir);
+      if (!ncmSt.available) {
+        await syncOfficialNcm(dataDir, fetchImpl).catch(() => {});
+      }
+      const loadedNcm = await loadLocalNcm(dataDir);
+      officialNcmByCode = new Map(loadedNcm.catalog.entries.map((e) => [e.code, e]));
+    } catch {
+      officialNcmByCode = null;
+    }
+
+    if (!officialNcmByCode) {
+      throw new Error(
+        "Tabela oficial NCM (Siscomex/Classif) indisponível. Atualize a tabela oficial NCM antes de gerar ou gravar regras de IBS/CBS.",
+      );
+    }
+
+    const eligibleProds = [];
+    const bloqueadosPorNcmAmostra = [];
+    let bloqueadosPorNcmCount = 0;
+    const gradesComNcmBloqueado = new Set();
+
+    for (const row of snapshot.prodsRows) {
+      const rawNcm = String(row.ncm_codigo || "").trim();
+      const normNcm = normalizeNcm(rawNcm);
+      const isZero = !normNcm || /^0+$/.test(normNcm);
+      const official = !isZero ? officialNcmByCode.get(normNcm) ?? null : null;
+      const validOnDate = Boolean(official && official.validFrom <= refDate && official.validTo >= refDate);
+      const validInErp = String(row.ncm_valida || "SIM").toUpperCase() !== "NAO";
+
+      if (!rawNcm || isZero || !official || !validOnDate || !validInErp) {
+        bloqueadosPorNcmCount += 1;
+        if (row.id_grade_trib) gradesComNcmBloqueado.add(String(row.id_grade_trib));
+        if (bloqueadosPorNcmAmostra.length < 30) {
+          bloqueadosPorNcmAmostra.push({
+            idProd: row.id_prod,
+            descricao: row.descricao,
+            ean: row.ean13 || "",
+            ncm: rawNcm,
+            motivo: !rawNcm
+              ? "NCM ausente no ANSG"
+              : isZero
+                ? "NCM zerado ou formato inválido"
+                : !official
+                  ? `NCM ${normNcm} inexistente na tabela oficial vigente`
+                  : !validOnDate
+                    ? `NCM ${normNcm} fora da vigência (${official.validFrom} a ${official.validTo})`
+                    : `NCM ${normNcm} inativo no cadastro do ANSG`,
+          });
+        }
+        continue;
+      }
+      eligibleProds.push(row);
+    }
+
     // Etapa 2: validar NCMs candidatos contra a calculadora oficial RFB local (quando aplicável ao regime)
     const candidatePairsMap = new Map();
     if (efetivoValidarRfb) {
-      for (const row of snapshot.prodsRows) {
+      for (const row of eligibleProds) {
         const n = String(row.ncm_codigo || "").replace(/\D/g, "");
         if (n.length !== 8) continue;
         for (const rule of NCM_CANDIDATE_RULES) {
@@ -672,11 +733,11 @@ export async function generateNereusConfigTrib(
       `${snapshot.prodsRows.length.toLocaleString("pt-BR")} produtos ativos (${regimePolicy.estrategiaLabel})`,
     );
 
-    // Etapa 3: agrupar produtos, NCMs e grades por regra IBS/CBS segundo o regime tributário da empresa
+    // Etapa 3: agrupar somente produtos com NCM VALIDADO por regra IBS/CBS segundo o regime tributário da empresa
     const grupos = new Map();
     const gradeRuleVotes = new Map();
 
-    for (const row of snapshot.prodsRows) {
+    for (const row of eligibleProds) {
       const sug = resolveRuleForProduct({
         ncm: row.ncm_codigo,
         cstAtual: row.cst_atual,
@@ -783,16 +844,19 @@ export async function generateNereusConfigTrib(
         rfbValidacaoAtiva: rfbOnline,
         paresValidadosRfb: rfbValidation.size,
         totalProdutosAtivos: snapshot.prodsRows.length,
+        produtosElegiveisIbsCbs: eligibleProds.length,
+        bloqueadosPorNcmCount,
+        bloqueadosPorNcmAmostra,
         perfilEmpresa: snapshot.perfil,
         configsCriadas,
         configsReutilizadas,
         configsDesativadas,
         detalhesProdInseridos,
         detalhesNcmInseridos,
-        gradesAtualizadas: efetivoAtualizarGrades ? gradeRuleVotes.size : 0,
+        gradesAtualizadas: efetivoAtualizarGrades ? [...gradeRuleVotes.keys()].filter((gid) => !gradesComNcmBloqueado.has(String(gid)) && gradeRuleVotes.get(gid).size === 1).length : 0,
         cenariosGradeAtualizados: 0,
         resumoRegras,
-        mensagem: `Simulação (${regimePolicy.regimeLabel} · ${refDate.slice(0, 4)}): ${configsCriadas} configuração(ões) a criar, ${configsReutilizadas} a reutilizar${configsDesativadas ? `, ${configsDesativadas} de outro regime a desativar` : ""}, ${detalhesNcmInseridos} NCM(s) e ${detalhesProdInseridos} produto(s).`,
+        mensagem: `Simulação (${regimePolicy.regimeLabel} · ${refDate.slice(0, 4)}): ${configsCriadas} configuração(ões) a criar, ${configsReutilizadas} a reutilizar${configsDesativadas ? `, ${configsDesativadas} de outro regime a desativar` : ""}, ${detalhesNcmInseridos} NCM(s) e ${detalhesProdInseridos} produto(s) elegíveis${bloqueadosPorNcmCount > 0 ? ` (${bloqueadosPorNcmCount} bloqueado(s) por NCM inválido/ausente — corrija em Correção de NCM)` : ""}.`,
       };
     }
 
@@ -948,6 +1012,9 @@ export async function generateNereusConfigTrib(
             );
           }
 
+          // Proteção de grade compartilhada: bloqueia grade com produtos de NCM inválido ou regras heterogêneas
+          if (gradesComNcmBloqueado.has(String(idGrade)) || votes.size > 1) continue;
+
           const [empCountRow] = await tx`
             SELECT COUNT(DISTINCT id_emp)::int AS qtd_emps
             FROM public.fs_grade_trib_emp
@@ -991,6 +1058,9 @@ export async function generateNereusConfigTrib(
         rfbValidacaoAtiva: rfbOnline,
         paresValidadosRfb: rfbValidation.size,
         totalProdutosAtivos: snapshot.prodsRows.length,
+        produtosElegiveisIbsCbs: eligibleProds.length,
+        bloqueadosPorNcmCount,
+        bloqueadosPorNcmAmostra,
         perfilEmpresa: snapshot.perfil,
         configsCriadas,
         configsReutilizadas,
@@ -1000,7 +1070,7 @@ export async function generateNereusConfigTrib(
         gradesAtualizadas,
         cenariosGradeAtualizados,
         resumoRegras,
-        mensagem: `Regras gravadas conforme regime ${regimePolicy.regimeLabel} (${refDate.slice(0, 4)}): ${configsCriadas} criada(s), ${configsReutilizadas} reutilizada(s)${configsDesativadas ? `, ${configsDesativadas} de outro regime desativada(s)` : ""}, ${detalhesNcmInseridos} NCM(s) e ${detalhesProdInseridos} produto(s)${efetivoAtualizarGrades ? ` (${gradesAtualizadas} grades atualizadas)` : ""}.`,
+        mensagem: `Regras gravadas conforme regime ${regimePolicy.regimeLabel} (${refDate.slice(0, 4)}): ${configsCriadas} criada(s), ${configsReutilizadas} reutilizada(s)${configsDesativadas ? `, ${configsDesativadas} de outro regime desativada(s)` : ""}, ${detalhesNcmInseridos} NCM(s) e ${detalhesProdInseridos} produto(s)${efetivoAtualizarGrades ? ` (${gradesAtualizadas} grades atualizadas)` : ""}${bloqueadosPorNcmCount > 0 ? `. ${bloqueadosPorNcmCount} produto(s) bloqueado(s) por NCM inválido não receberam IBS/CBS.` : "."}`,
       };
     });
   } finally {

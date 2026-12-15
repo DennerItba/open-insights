@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Database, History, Layers, Loader2, Lock, 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import type { ModuleId } from "@/components/fiscal/modules";
 import { HistoryView } from "@/components/fiscal/views/history-view";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -12,7 +13,13 @@ import { localApi, type NereusConfigTribGenerateResponse, type NereusConfigTribJ
 
 export type MassUpdateTab = "nereus" | "propostas" | "historico";
 
-export function MassUpdateView({ initialTab = "nereus" }: { initialTab?: MassUpdateTab }) {
+export function MassUpdateView({
+  initialTab = "nereus",
+  onNavigate,
+}: {
+  initialTab?: MassUpdateTab;
+  onNavigate?: (id: ModuleId) => void;
+}) {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<MassUpdateTab>(initialTab);
   const [statusFilter, setStatusFilter] = useState("pendentes");
@@ -414,6 +421,25 @@ export function MassUpdateView({ initialTab = "nereus" }: { initialTab?: MassUpd
                     <Badge variant="default">RFB validou {nereusPreview.paresValidadosRfb} pares NCM</Badge>
                   )}
                 </div>
+
+                {(nereusPreview.bloqueadosPorNcmCount ?? 0) > 0 && (
+                  <Alert variant="destructive">
+                    <AlertTriangle className="size-4" />
+                    <AlertTitle>
+                      {nereusPreview.bloqueadosPorNcmCount} produto(s) bloqueado(s) por NCM inválido, ausente ou fora da vigência
+                    </AlertTitle>
+                    <AlertDescription className="space-y-2 text-xs">
+                      <p>
+                        Nenhum produto com NCM inválido recebeu atualização de IBS/CBS. Corrija e aprove os NCMs primeiro na tela Correção de NCM.
+                      </p>
+                      {onNavigate && (
+                        <Button type="button" size="sm" variant="outline" onClick={() => onNavigate("correcao-ncm")}>
+                          Abrir Correção de NCM
+                        </Button>
+                      )}
+                    </AlertDescription>
+                  </Alert>
+                )}
 
                 <div className="overflow-x-auto rounded-md border bg-background">
                   <table className="w-full text-left text-xs">

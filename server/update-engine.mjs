@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { syncIbgeMunicipios, syncOfficialNcm } from "./central-catalog.mjs";
+import { defaultNcmPreflightPolicy, normalizeNcmPreflightPolicy } from "./ncm-preflight.mjs";
 import { createNotification } from "./notifications.mjs";
 import { ensureRtcCatalogFresh, syncOfficialRtcFromRfb } from "./rtc-catalog.mjs";
 import { getOfficialSourcesStatus } from "./sources.mjs";
@@ -31,6 +32,7 @@ export function defaultUpdateConfig(dataDir = getDataDir()) {
       municipios_ibge: "semanal",
       fontes_oficiais: "diaria",
     },
+    ncmPreflightPolicy: defaultNcmPreflightPolicy(),
     lastRunAt: null,
     nextRunAt: null,
   };
@@ -66,6 +68,7 @@ export async function loadUpdateConfig(dataDir = getDataDir()) {
     ) {
       merged.enabledSources = [...merged.enabledSources, "ibs_cbs"];
     }
+    merged.ncmPreflightPolicy = normalizeNcmPreflightPolicy(parsed.ncmPreflightPolicy);
     merged.nextRunAt = merged.autoUpdateEnabled ? computeNextRunIso(merged.dailyTime) : null;
     return merged;
   } catch {
@@ -112,6 +115,7 @@ export async function saveUpdateConfig(next, { dataDir = getDataDir(), launcherP
       ? !next.enabledSources.map(String).includes("ibs_cbs")
       : Boolean(current.ibsCbsAutoSyncExplicitlyDisabled),
     sourceFrequencies: next.sourceFrequencies && typeof next.sourceFrequencies === "object" ? next.sourceFrequencies : current.sourceFrequencies,
+    ncmPreflightPolicy: normalizeNcmPreflightPolicy(next.ncmPreflightPolicy ?? current.ncmPreflightPolicy),
     lastRunAt: next.lastRunAt !== undefined ? next.lastRunAt : current.lastRunAt,
   };
   updated.nextRunAt = updated.autoUpdateEnabled ? computeNextRunIso(updated.dailyTime) : null;

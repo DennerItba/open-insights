@@ -38,7 +38,7 @@ import {
 } from "./audit-jobs.mjs";
 import { getCentralTablesSummary, syncIbgeMunicipios } from "./central-catalog.mjs";
 import { CONFAZ_CEST_SEGMENTS, importLocalCestCatalog, loadLocalCestCatalog, matchCestForNcm } from "./cest.mjs";
-import { getCompanyFiscalContext, confirmCompanyFiscalRegime, searchCnaeCatalog, syncCompanyFiscalProfile } from "./company-profile.mjs";
+import { getCompanyFiscalContext, confirmCompanyFiscalRegime, loadSavedCompanyProfile, searchCnaeCatalog, syncCompanyFiscalProfile } from "./company-profile.mjs";
 import { hasProtectedPassword, loadProtectedPassword, saveProtectedPassword } from "./dpapi.mjs";
 import { listBackups } from "./backup.mjs";
 import { runSystemDiagnostics } from "./diagnostics.mjs";
@@ -58,7 +58,17 @@ import {
   searchLocalNcm,
   syncOfficialNcm,
 } from "./ncm.mjs";
-import { requiresNcmPreflight, validateNcmPreflight } from "./ncm-preflight.mjs";
+import { loadApprovedNcmRules, normalizeNcmPreflightPolicy, requiresNcmPreflight, validateNcmPreflight } from "./ncm-preflight.mjs";
+import {
+  cancelNcmJob,
+  exportNcmCorrectionCsv,
+  getNcmAnalysisJobView,
+  getNcmApplyJobView,
+  loadLatestNcmAnalysis,
+  researchSingleProductNcm,
+  startNcmAnalysisJob,
+  startNcmApplyJob,
+} from "./ncm-correction-jobs.mjs";
 import { extractNormativeMetadata, saveProcessedDocument, searchDigitalLibrary } from "./normative-processor.mjs";
 import { listNotifications, markNotificationRead } from "./notifications.mjs";
 import {
@@ -1628,6 +1638,199 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const executor=createAnsgTransactionalExecutor(params);
         const grade=await executor.inspectGradeContext(params.companyId,body.productId);
         return sendJson(res,200,grade);
+      }
+
+      if (pathname === "/api/ansg/product-share-impact" && method === "POST") {
+        const body = await readJsonBody(req);
+        const params = await resolveSavedAnsgParams(dataDir);
+        const executor = createAnsgTransactionalExecutor(params);
+        const share = await executor.inspectProductShareContext(params.companyId, body.productId);
+        return sendJson(res, 200, share);
+      }
+
+      // === CORREÇÃO INTELIGENTE DE NCM INTEGRADA AO IBS/CBS ===
+      if (pathname === "/api/ncm-correction/policy" && method === "GET") {
+        const upd = await loadUpdateConfig(dataDir);
+        return sendJson(res, 200, { policy: normalizeNcmPreflightPolicy(upd.ncmPreflightPolicy) });
+      }
+
+      if (pathname === "/api/ncm-correction/policy" && method === "PUT") {
+        if (!authSess || !authSess.permissions?.configureConnection) {
+          return sendJson(res, 403, { error: "Permissão negada: apenas administrador pode alterar a política de correção de NCM." });
+        }
+        const body = await readJsonBody(req);
+        const normalized = normalizeNcmPreflightPolicy(body.policy ?? body);
+        const saved = await saveUpdateConfig({ ncmPreflightPolicy: normalized }, { dataDir });
+        await appendAuditLog({
+          category: "configuracao",
+          action: "atualizar_politica_ncm",
+          actor: authSess.operatorName,
+          message: "Política de validação e correção inteligente de NCM atualizada.",
+        }, dataDir);
+        return sendJson(res, 200, { ok: true, policy: saved.ncmPreflightPolicy });
+      }
+
+      if (pathname === "/api/ncm-correction/latest" && method === "GET") {
+        const cfg = await loadConfig(dataDir);
+        const sess = await resolveRequestSession(req);
+        const ws = await resolveEffectiveWriteState(dataDir, sess);
+        const ncmStatus = await getNcmStatus(dataDir);
+        const upd = await loadUpdateConfig(dataDir);
+        const analysis = cfg.companyId ? await loadLatestNcmAnalysis(cfg.companyId, dataDir) : null;
+        return sendJson(res, 200, {
+          available: Boolean(analysis),
+          analysis,
+          ncmTableStatus: ncmStatus,
+          policy: normalizeNcmPreflightPolicy(upd.ncmPreflightPolicy),
+          erpWriteEnabled: ws.effectiveWriteEnabled,
+          canCurrentUserExecute: ws.canCurrentUserExecute,
+          blockReasons: ws.blockReasons,
+        });
+      }
+
+      if (pathname === "/api/ncm-correction/jobs" && method === "POST") {
+        const body = await readJsonBody(req);
+        const sess = await resolveRequestSession(req);
+        const params = await resolveSavedAnsgParams(dataDir);
+        const productIds = Array.isArray(body.productIds) && body.productIds.length > 0 ? body.productIds : null;
+        const referenceDate =
+          typeof body.referenceDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.referenceDate)
+            ? body.referenceDate
+            : new Date().toISOString().slice(0, 10);
+        const job = startNcmAnalysisJob({
+          connParams: params,
+          companyId: params.companyId,
+          productIds,
+          referenceDate,
+          dataDir,
+          actor: sess.operatorName,
+        });
+        return sendJson(res, 202, job);
+      }
+
+      const ncmJobMatch = pathname.match(/^\/api\/ncm-correction\/jobs\/([a-f0-9-]+)$/);
+      if (ncmJobMatch && method === "GET") {
+        const job = getNcmAnalysisJobView(ncmJobMatch[1]) || getNcmApplyJobView(ncmJobMatch[1]);
+        if (!job) return sendJson(res, 404, { error: "Tarefa de correção de NCM não encontrada." });
+        return sendJson(res, 200, job);
+      }
+
+      const ncmJobCancelMatch = pathname.match(/^\/api\/ncm-correction\/jobs\/([a-f0-9-]+)\/cancel$/);
+      if (ncmJobCancelMatch && method === "POST") {
+        const job = cancelNcmJob(ncmJobCancelMatch[1]);
+        if (!job) return sendJson(res, 404, { error: "Tarefa de correção de NCM não encontrada." });
+        return sendJson(res, 200, job);
+      }
+
+      if (pathname === "/api/ncm-correction/research" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (!body.productId) return sendJson(res, 400, { error: "Informe productId para pesquisa detalhada de NCM." });
+        const params = await resolveSavedAnsgParams(dataDir);
+        const referenceDate =
+          typeof body.referenceDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.referenceDate)
+            ? body.referenceDate
+            : new Date().toISOString().slice(0, 10);
+        const result = await researchSingleProductNcm({
+          connParams: params,
+          companyId: params.companyId,
+          productId: body.productId,
+          customQuery: String(body.customQuery || "").trim(),
+          referenceDate,
+          dataDir,
+        });
+        return sendJson(res, 200, result);
+      }
+
+      if (pathname === "/api/ncm-correction/apply" && method === "POST") {
+        if (!authSess || !authSess.permissions?.executeUpdate) {
+          return sendJson(res, 403, { error: "Permissão negada: apenas operador autorizado ou administrador pode aplicar correções de NCM." });
+        }
+        const body = await readJsonBody(req);
+        const dryRun = body.dryRun === true;
+        const items = Array.isArray(body.items) ? body.items : [];
+        if (items.length === 0) {
+          return sendJson(res, 400, { error: "Selecione ao menos um produto com NCM válido para corrigir." });
+        }
+        const updCfg = await loadUpdateConfig(dataDir);
+        const policy = normalizeNcmPreflightPolicy(updCfg.ncmPreflightPolicy);
+        if (items.length > 1 && !policy.allowBulkCorrectionWithApproval) {
+          return sendJson(res, 403, { error: "Correção em massa de NCM está desabilitada em Configurações." });
+        }
+        if (!dryRun && body.operatorApproved !== true) {
+          return sendJson(res, 400, { error: "Aprovação explícita do operador é obrigatória antes de gravar no ANSG." });
+        }
+
+        const sess = await resolveRequestSession(req);
+        const ws = await resolveEffectiveWriteState(dataDir, sess);
+        if (!dryRun && (!ws.effectiveWriteEnabled || !ws.canCurrentUserExecute)) {
+          return sendJson(res, 403, {
+            error: `Gravação bloqueada pela política de segurança: ${ws.blockReasons.join(" ")}`,
+            blockReasons: ws.blockReasons,
+          });
+        }
+        const params = await resolveSavedAnsgParams(dataDir);
+        const executor = createAnsgTransactionalExecutor(params, {
+          authorizedFingerprint: process.env.ERP_AUTHORIZED_DB_FINGERPRINT || ws.policy?.authorizedFingerprint || "",
+          authorizedClusterId: ws.policy?.authorizedClusterId || "",
+        });
+        const referenceDate =
+          typeof body.referenceDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.referenceDate)
+            ? body.referenceDate
+            : new Date().toISOString().slice(0, 10);
+
+        const company = await getAnsgSelectedCompany(params, params.companyId);
+        const savedProfile = await loadSavedCompanyProfile(params.companyId, dataDir).catch(() => null);
+        const regimePolicy = resolveCompanyRegimePolicy({
+          crt: company?.crt,
+          cnpj: company?.cnpj,
+          savedProfile,
+          referenceDate,
+        });
+
+        const job = startNcmApplyJob({
+          companyId: params.companyId,
+          items,
+          executor,
+          actor: sess.operatorName,
+          role: sess.role,
+          referenceDate,
+          allowCreateMissingNcm: body.allowCreateMissingNcm === true,
+          saveAsApprovedRule: body.saveAsApprovedRule !== false,
+          applyIbsCbsAfter: body.applyIbsCbsAfter === true,
+          dryRun,
+          dataDir,
+          env: { ...process.env, ERP_WRITE_ENABLED: ws.effectiveWriteEnabled ? "true" : "false" },
+          regimePolicy,
+        });
+        return sendJson(res, 202, job);
+      }
+
+      if (pathname === "/api/ncm-correction/rules" && method === "GET") {
+        const rules = await loadApprovedNcmRules(dataDir);
+        return sendJson(res, 200, { total: rules.length, rules });
+      }
+
+      if (pathname === "/api/ncm-correction/export" && method === "GET") {
+        const cfg = await loadConfig(dataDir);
+        const format = (url.searchParams.get("format") || "csv").toLowerCase();
+        const analysis = cfg.companyId ? await loadLatestNcmAnalysis(cfg.companyId, dataDir) : null;
+        if (!analysis) {
+          return sendJson(res, 404, { error: "Nenhuma análise de NCM encontrada para exportação. Execute a análise primeiro." });
+        }
+        if (format === "json") {
+          const payload = JSON.stringify(analysis, null, 2);
+          res.writeHead(200, {
+            "content-type": "application/json; charset=utf-8",
+            "content-disposition": `attachment; filename="correcao-ncm-empresa-${cfg.companyId}.json"`,
+          });
+          return res.end(payload);
+        }
+        const csv = exportNcmCorrectionCsv(analysis);
+        res.writeHead(200, {
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": `attachment; filename="correcao-ncm-empresa-${cfg.companyId}.csv"`,
+        });
+        return res.end(csv);
       }
 
       if (pathname === "/api/ansg/config-trib" && method === "GET") {

@@ -23,6 +23,7 @@ import { FISCAL_MODULES, PRIMARY_NAV_MODULES, type ModuleId, type PrimaryNavItem
 import { useFiscalNavigation } from "@/components/fiscal/navigation-history";
 import { DashboardView } from "@/components/fiscal/views/dashboard-view";
 import { MassUpdateView } from "@/components/fiscal/views/mass-update-view";
+import { NcmCorrectionView } from "@/components/fiscal/views/ncm-correction-view";
 import { ProductsHubView, type ProductsHubTab } from "@/components/fiscal/views/products-hub-view";
 import { SettingsView } from "@/components/fiscal/views/settings-view";
 import { SimulatorTablesHubView, type SimulatorHubTab } from "@/components/fiscal/views/simulator-tables-hub-view";
@@ -52,6 +53,8 @@ function resolvePrimarySection(id: ModuleId): PrimaryNavItem["id"] {
     case "atualizacao-massa":
     case "historico-reversao":
       return "atualizacao-massa";
+    case "correcao-ncm":
+      return "correcao-ncm";
     case "simulacao-tributaria":
     case "classificacao-ncm":
     case "cest":
@@ -407,8 +410,10 @@ export function FiscalManagerApp() {
             onOpenSettings={() => setActiveId("configuracoes")}
           />
         );
+      case "correcao-ncm":
+        return <NcmCorrectionView onNavigate={setActiveId} />;
       case "atualizacao-massa":
-        return <MassUpdateView initialTab={activeId === "historico-reversao" ? "historico" : "nereus"} />;
+        return <MassUpdateView initialTab={activeId === "historico-reversao" ? "historico" : "nereus"} onNavigate={setActiveId} />;
       case "simulacao-tributaria":
         return (
           <SimulatorTablesHubView
@@ -724,7 +729,7 @@ export function FiscalManagerApp() {
                     <Sparkles className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                     <p className="min-w-0">
                       <strong className="font-semibold text-emerald-800 dark:text-emerald-300">
-                        Nova versão disponível: v{appUpdateQuery.data.latestVersion}
+                        Existe uma atualização disponível: v{appUpdateQuery.data.latestVersion}
                       </strong>{" "}
                       <span className="text-muted-foreground">
                         (instalada: v{appUpdateQuery.data.currentVersion}

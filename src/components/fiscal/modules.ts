@@ -38,6 +38,7 @@ export type ModuleId =
   | "simulacao-tributaria"
   | "atualizacao-individual"
   | "atualizacao-massa"
+  | "correcao-ncm"
   | "historico-reversao"
   | "relatorios"
   | "configuracoes";
@@ -246,6 +247,16 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     status: "operacional",
     description: "Conexão com o ANSG, perfil fiscal da empresa (CNPJ/CNAE), segurança, diagnóstico e permissões.",
   },
+  {
+    id: "correcao-ncm",
+    order: 20,
+    label: "Correção de NCM",
+    shortLabel: "Correção NCM",
+    group: "Auditoria e Escrita",
+    icon: Tag,
+    status: "operacional",
+    description: "Verificação obrigatória, pesquisa oficial Siscomex/Classif, aprovação e correção segura de NCM integrada ao IBS/CBS.",
+  },
 ] as const;
 
 export const MODULE_STATUS_META: Record<ModuleStatus, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
@@ -256,7 +267,7 @@ export const MODULE_STATUS_META: Record<ModuleStatus, { label: string; variant: 
 };
 
 export type PrimaryNavItem = {
-  id: "dashboard" | "produtos" | "atualizacao-massa" | "simulacao-tributaria" | "configuracoes";
+  id: "dashboard" | "produtos" | "correcao-ncm" | "atualizacao-massa" | "simulacao-tributaria" | "configuracoes";
   label: string;
   icon: LucideIcon;
   description: string;
@@ -274,6 +285,12 @@ export const PRIMARY_NAV_MODULES: readonly PrimaryNavItem[] = [
     label: "Produtos",
     icon: Package,
     description: "Pesquisa, edição individual, auditoria e relatórios.",
+  },
+  {
+    id: "correcao-ncm",
+    label: "Correção de NCM",
+    icon: Tag,
+    description: "Validação oficial, pesquisa fundamentada e correção de NCM integrada ao IBS/CBS.",
   },
   {
     id: "atualizacao-massa",

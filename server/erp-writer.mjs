@@ -151,6 +151,7 @@ export async function applyApprovedProposal({
         field: c.field,
         beforeValue: c.beforeValue,
         afterValue: c.afterValue,
+        ...(c.field === "ncm" ? { beforeIdNcm: currentRecord.idNcm ?? null } : {}),
       });
     }
   }
@@ -180,7 +181,10 @@ export async function applyApprovedProposal({
       productId: proposal.productId,
       changes: proposal.changes,
       expectedRows: 1,
-      ...(ncmCheck ? { expectedNcm: ncmCheck.expectedNcm } : {}),
+      ...(ncmCheck ? { expectedNcm: ncmCheck.expectedNcm, officialNcm: ncmCheck.official } : {}),
+      allowCreateMissingNcm: Boolean(proposal.allowCreateMissingNcm),
+      allowSharedProductCompanies: Boolean(proposal.authorizedProductScope),
+      authorizedProductScope: proposal.authorizedProductScope || null,
       allowSharedGrade: Boolean(proposal.authorizedGradeScope),
       authorizedGradeScope: proposal.authorizedGradeScope || null,
     });
@@ -189,11 +193,19 @@ export async function applyApprovedProposal({
       throw new Error(`Quantidade inesperada de registros afetados (${txResult.affectedRows}, esperado ${expectedTotal}). Transação revertida.`);
     }
 
-    // 6b. Se houve alteração em grade tributária, registrar os IDs posteriores reais no backup de confirmação
-    if (txResult.gradeAudit?.affectedLines?.length) {
+    // 6b. Se houve alteração em grade tributária ou NCM, registrar os IDs posteriores reais no backup de confirmação
+    if (txResult.gradeAudit?.affectedLines?.length || txResult.ncmAudit) {
       const enrichedRecords = backupRecords.map((rec) => {
+        if (rec.field === "ncm" && txResult.ncmAudit) {
+          return {
+            ...rec,
+            beforeIdNcm: txResult.ncmAudit.beforeIdNcm ?? rec.beforeIdNcm ?? null,
+            afterIdNcm: txResult.ncmAudit.afterIdNcm ?? null,
+            ...(txResult.ncmAudit.createdTbNcmId ? { createdTbNcmId: txResult.ncmAudit.createdTbNcmId } : {}),
+          };
+        }
         if (!rec.idGradeTribAliq) return rec;
-        const match = txResult.gradeAudit.affectedLines.find((l) => l.idGradeTribAliq === rec.idGradeTribAliq);
+        const match = txResult.gradeAudit?.affectedLines?.find((l) => l.idGradeTribAliq === rec.idGradeTribAliq);
         if (!match) return rec;
         return {
           ...rec,
@@ -335,7 +347,13 @@ export async function revertExecution({
     const current = await executor.readCurrentProduct(companyId, rec.productId);
     const liveVal = String(current?.[rec.field] ?? "").trim();
     const expectedAfter = String(rec.afterValue ?? "").trim();
-    if (liveVal !== expectedAfter) {
+    const idNcmMismatch =
+      rec.field === "ncm" &&
+      rec.afterIdNcm !== undefined &&
+      rec.afterIdNcm !== null &&
+      current?.idNcm !== undefined &&
+      String(current.idNcm ?? "") !== String(rec.afterIdNcm);
+    if (liveVal !== expectedAfter || idNcmMismatch) {
       conflicts.push({
         productId: rec.productId,
         field: rec.field,
@@ -351,6 +369,9 @@ export async function revertExecution({
         field: rec.field,
         beforeValue: liveVal,
         afterValue: rec.beforeValue,
+        ...(rec.field === "ncm" && rec.beforeIdNcm !== undefined
+          ? { restoreIdNcm: rec.beforeIdNcm, expectedCurrentIdNcm: rec.afterIdNcm ?? current?.idNcm ?? null }
+          : {}),
       });
     }
   }
@@ -433,9 +454,31 @@ export async function revertExecution({
     byProduct.set(p.productId, arr);
   }
   for (const [productId, changes] of byProduct) {
-    const tx = await executor.applyInTransaction({ companyId, productId, changes, expectedRows: 1 });
-    if (tx.affectedRows !== 1) {
-      throw new Error(`Falha ao reverter produto ${productId}: registros afetados divergentes.`);
+    const ncmRestoreChanges = changes.filter((ch) => ch.field === "ncm" && ch.restoreIdNcm !== undefined);
+    const ncmRestoreRecords = ncmRestoreChanges.map((ch) => ({
+      productId,
+      restoreIdNcm: ch.restoreIdNcm,
+      expectedCurrentIdNcm: ch.expectedCurrentIdNcm,
+      expectedCurrentCode: ch.beforeValue,
+    }));
+    const otherChanges = changes.filter((ch) => !(ch.field === "ncm" && ch.restoreIdNcm !== undefined));
+    if (ncmRestoreRecords.length > 0) {
+      const tx = await executor.applyInTransaction({
+        companyId,
+        productId,
+        changes: ncmRestoreChanges,
+        revertNcmRecords: ncmRestoreRecords,
+        expectedRows: ncmRestoreRecords.length,
+      });
+      if (tx.affectedRows !== ncmRestoreRecords.length) {
+        throw new Error(`Falha ao reverter NCM do produto ${productId}: registros afetados divergentes.`);
+      }
+    }
+    if (otherChanges.length > 0) {
+      const tx = await executor.applyInTransaction({ companyId, productId, changes: otherChanges, expectedRows: 1 });
+      if (tx.affectedRows !== 1) {
+        throw new Error(`Falha ao reverter produto ${productId}: registros afetados divergentes.`);
+      }
     }
   }
 

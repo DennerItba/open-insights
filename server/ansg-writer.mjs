@@ -1,6 +1,7 @@
 import postgres from "postgres";
 import { createHash } from "node:crypto";
 import { normalizeNullableBigIntId, normalizePositiveBigIntId } from "./ids.mjs";
+import { computeProductShareScopeHash } from "./ncm-preflight.mjs";
 
 const SAFE_SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 
@@ -183,6 +184,33 @@ export function createAnsgTransactionalExecutor(
       }
     },
 
+    async inspectProductShareContext(companyId, productId) {
+      const empId = normalizePositiveBigIntId(companyId, "Identificador da empresa");
+      const prodId = normalizePositiveBigIntId(productId, "Identificador do produto");
+      const sql = connectAnsg(connParams);
+      try {
+        return await sql.begin(async (tx) => {
+          await tx`SET TRANSACTION READ ONLY`;
+          const rows = await tx`
+            SELECT DISTINCT com.id_emp::text AS id_emp
+            FROM ${tx(safeSchema)}.eq_prod_com com
+            WHERE com.id_prod = ${prodId}
+            ORDER BY com.id_emp::text ASC
+          `;
+          const companies = rows.map((r) => String(r.id_emp));
+          return {
+            productId: prodId,
+            companyId: empId,
+            sharedCompaniesCount: companies.length,
+            sharedCompanies: companies,
+            scopeHash: computeProductShareScopeHash(prodId, companies),
+          };
+        });
+      } finally {
+        await sql.end({ timeout: 3 }).catch(() => {});
+      }
+    },
+
     async readCurrentProduct(companyId, productId) {
       const empId = normalizePositiveBigIntId(companyId, "Identificador da empresa");
       const prodId = normalizePositiveBigIntId(productId, "Identificador do produto");
@@ -193,6 +221,7 @@ export function createAnsgTransactionalExecutor(
           const [row] = await tx`
             SELECT
               p.id_prod,
+              p.id_ncm::text AS id_ncm,
               COALESCE(n.codigo, '') AS ncm,
               COALESCE(c.cd_cest, '') AS cest
             FROM ${tx(safeSchema)}.eq_prod p
@@ -209,6 +238,7 @@ export function createAnsgTransactionalExecutor(
           const ctSet = new Set((grade?.activeLines || []).map((l) => l.cClassTrib).filter(Boolean));
 
           return {
+            idNcm: row.id_ncm ? String(row.id_ncm) : null,
             ncm: String(row.ncm || "").trim(),
             cest: String(row.cest || "").trim(),
             cstIbsCbs: cstSet.size === 1 ? [...cstSet][0] : [...cstSet].join(","),
@@ -228,9 +258,14 @@ export function createAnsgTransactionalExecutor(
       changes = [],
       expectedRows = 1,
       expectedNcm,
+      officialNcm = null,
+      allowCreateMissingNcm = false,
+      allowSharedProductCompanies = false,
+      authorizedProductScope = null,
       allowSharedGrade = false,
       authorizedGradeScope = null,
       revertGradeLines = null,
+      revertNcmRecords = null,
     }) {
       const empId = normalizePositiveBigIntId(companyId, "Identificador da empresa");
       const prodId = normalizePositiveBigIntId(productId, "Identificador do produto");
@@ -275,6 +310,50 @@ export function createAnsgTransactionalExecutor(
           let totalAffectedRows = 0;
           let expectedAffectedRows = 0;
           let gradeAudit = null;
+          let ncmAudit = null;
+
+          // 0. Reversão exata de eq_prod.id_ncm (inclusive quando o valor original era NULL ou código inativo)
+          if (Array.isArray(revertNcmRecords) && revertNcmRecords.length > 0) {
+            for (const rec of revertNcmRecords) {
+              const targetProdId = normalizePositiveBigIntId(rec.productId ?? prodId, "Identificador do produto para reversão de NCM");
+              const [lockedProd] = await tx`
+                SELECT p.id_prod::text AS id_prod, p.id_ncm::text AS id_ncm, COALESCE(TRIM(n.codigo), '') AS codigo
+                FROM ${tx(safeSchema)}.eq_prod p
+                LEFT JOIN ${tx(safeSchema)}.tb_ncm n ON n.id_ncm = p.id_ncm
+                WHERE p.id_prod = ${targetProdId}
+                  AND EXISTS (SELECT 1 FROM ${tx(safeSchema)}.eq_prod_com c WHERE c.id_prod = p.id_prod AND c.id_emp = ${empId})
+                FOR UPDATE OF p
+              `;
+              if (!lockedProd) {
+                throw new Error(`Produto ${targetProdId} não localizado para reversão de NCM.`);
+              }
+              if (
+                rec.expectedCurrentIdNcm !== undefined &&
+                rec.expectedCurrentIdNcm !== null &&
+                String(lockedProd.id_ncm ?? "") !== String(rec.expectedCurrentIdNcm)
+              ) {
+                throw new Error(`Conflito de concorrência no produto ${targetProdId}: id_ncm foi alterado posteriormente no ERP.`);
+              }
+              if (
+                rec.expectedCurrentCode !== undefined &&
+                String(lockedProd.codigo ?? "") !== String(rec.expectedCurrentCode ?? "").trim()
+              ) {
+                throw new Error(`Conflito de concorrência no produto ${targetProdId}: NCM foi alterado posteriormente no ERP.`);
+              }
+              const restoreId = normalizeNullableBigIntId(rec.restoreIdNcm, "Identificador id_ncm original para reversão");
+              const res = await tx`
+                UPDATE ${tx(safeSchema)}.eq_prod
+                SET id_ncm = ${restoreId}
+                WHERE id_prod = ${targetProdId}
+              `;
+              if (res.count !== 1) {
+                throw new Error(`Divergência ao reverter id_ncm do produto ${targetProdId} (${res.count} != 1).`);
+              }
+              totalAffectedRows += res.count;
+              expectedAffectedRows += 1;
+            }
+            return { affectedRows: totalAffectedRows, expectedAffectedRows };
+          }
 
           // 1. Reversão exata por linha da grade tributária (restaurando IDs originais em fs_grade_trib_aliq)
           if (Array.isArray(revertGradeLines) && revertGradeLines.length > 0) {
@@ -343,7 +422,7 @@ export function createAnsgTransactionalExecutor(
 
           if (expectedNcm !== undefined) {
             const [locked] = await tx`
-              SELECT COALESCE(TRIM(n.codigo), '') AS ncm
+              SELECT p.id_ncm::text AS id_ncm, COALESCE(TRIM(n.codigo), '') AS ncm
               FROM ${tx(safeSchema)}.eq_prod p
               LEFT JOIN ${tx(safeSchema)}.tb_ncm n ON n.id_ncm = p.id_ncm
               WHERE p.id_prod = ${prodId}
@@ -352,30 +431,69 @@ export function createAnsgTransactionalExecutor(
             `;
             if (!locked || locked.ncm !== expectedNcm) throw new Error("NCM ou vínculo com a empresa alterado. Refaça a análise fiscal.");
             if (ncmChanges.length) {
-              const [impact] = await tx`
-                SELECT COUNT(DISTINCT id_emp)::int AS companies FROM ${tx(safeSchema)}.eq_prod_com WHERE id_prod = ${prodId}
+              const empRows = await tx`
+                SELECT DISTINCT id_emp::text AS id_emp FROM ${tx(safeSchema)}.eq_prod_com WHERE id_prod = ${prodId} ORDER BY id_emp::text ASC
               `;
-              if (Number(impact?.companies) !== 1) throw new Error("NCM compartilhado por várias empresas: revisão de impacto obrigatória.");
+              const companyIds = empRows.map((r) => String(r.id_emp));
+              if (companyIds.length !== 1) {
+                const liveScope = computeProductShareScopeHash(prodId, companyIds);
+                if (!allowSharedProductCompanies || !authorizedProductScope || authorizedProductScope !== liveScope) {
+                  throw new Error(`NCM compartilhado por várias empresas (${companyIds.join(", ")}): revisão de impacto e autorização explícita obrigatórias.`);
+                }
+              }
             }
           }
 
-          // 2a. Aplicar NCM em eq_prod
+          // 2a. Aplicar NCM em eq_prod (nunca altera registro compartilhado em tb_ncm; apenas reaponta eq_prod.id_ncm)
           for (const ch of ncmChanges) {
             const targetCode = String(ch.afterValue || "").replace(/\D/g, "");
-            const [ncmRow] = await tx`
+            if (!/^[0-9]{8}$/.test(targetCode) || /^0+$/.test(targetCode)) {
+              throw new Error(`Código NCM de destino inválido ("${ch.afterValue}").`);
+            }
+            let [ncmRow] = await tx`
               SELECT id_ncm, valida FROM ${tx(safeSchema)}.tb_ncm
               WHERE codigo = ${targetCode}
               ORDER BY CASE WHEN COALESCE(UPPER(valida), 'NAO') = 'SIM' THEN 0 ELSE 1 END, id_ncm ASC
               LIMIT 1
             `;
-            if (!ncmRow) {
-              throw new Error(`NCM ${targetCode} não encontrado na tabela tb_ncm.`);
-            }
-            if (String(ncmRow.valida ?? "NAO").trim().toUpperCase() !== "SIM") {
-              throw new Error(`NCM ${targetCode} está inativo no cadastro fiscal do ANSG.`);
+            let createdTbNcmId = null;
+            if (!ncmRow || String(ncmRow.valida ?? "NAO").trim().toUpperCase() !== "SIM") {
+              if (!allowCreateMissingNcm || !officialNcm || officialNcm.code !== targetCode) {
+                if (!ncmRow) {
+                  throw new Error(`NCM ${targetCode} não encontrado na tabela tb_ncm do ANSG. Cadastre pela rotina nativa ou habilite inclusão verificada.`);
+                }
+                throw new Error(`NCM ${targetCode} está inativo no cadastro fiscal do ANSG (valida='NAO').`);
+              }
+              // Rotina nativa do Nereus para inclusão de NCM ausente em tb_ncm:
+              // Requer sequence g_id_ncm e capítulo (2 dígitos) em tb_genero
+              const [seqCheck] = await tx`SELECT to_regclass(${`${safeSchema}.g_id_ncm`}) IS NOT NULL AS has_seq, to_regclass(${`${safeSchema}.tb_genero`}) IS NOT NULL AS has_gen`;
+              if (!seqCheck?.has_seq || !seqCheck?.has_gen) {
+                throw new Error(`Rotina nativa de inclusão de NCM indisponível neste schema (sequência g_id_ncm ou tabela tb_genero ausente). Pendência bloqueada para cadastro manual no Nereus.`);
+              }
+              const chapter2 = targetCode.slice(0, 2);
+              const [genRow] = await tx`
+                SELECT id_genero FROM ${tx(safeSchema)}.tb_genero
+                WHERE TRIM(codigo) = ${chapter2}
+                ORDER BY id_genero ASC
+                LIMIT 1
+              `;
+              if (!genRow?.id_genero) {
+                throw new Error(`Capítulo/gênero "${chapter2}" não localizado em tb_genero para inclusão segura do NCM ${targetCode}.`);
+              }
+              const officialDesc = String(officialNcm.description || targetCode).trim().slice(0, 100);
+              const [inserted] = await tx`
+                INSERT INTO ${tx(safeSchema)}.tb_ncm (id_ncm, id_genero, id_cest, codigo, descricao, regfixo, valida, tipo_agro)
+                VALUES (nextval(${`${safeSchema}.g_id_ncm`}), ${genRow.id_genero}, NULL, ${targetCode}, ${officialDesc}, 'NAO', 'SIM', NULL)
+                RETURNING id_ncm, valida
+              `;
+              if (!inserted?.id_ncm) {
+                throw new Error(`Falha ao cadastrar o NCM oficial ${targetCode} em tb_ncm.`);
+              }
+              ncmRow = inserted;
+              createdTbNcmId = String(inserted.id_ncm);
             }
             const [currentNcm] = await tx`
-              SELECT COALESCE(TRIM(n.codigo),'') AS codigo FROM ${tx(safeSchema)}.eq_prod p
+              SELECT p.id_ncm::text AS id_ncm, COALESCE(TRIM(n.codigo),'') AS codigo FROM ${tx(safeSchema)}.eq_prod p
               LEFT JOIN ${tx(safeSchema)}.tb_ncm n ON n.id_ncm=p.id_ncm
               WHERE p.id_prod=${prodId} FOR UPDATE OF p
             `;
@@ -388,6 +506,13 @@ export function createAnsgTransactionalExecutor(
             if (res.count !== expectedRows) {
               throw new Error(`Divergência de linhas afetadas em eq_prod (${res.count} != ${expectedRows}). Rollback executado.`);
             }
+            ncmAudit = {
+              beforeIdNcm: currentNcm?.id_ncm ? String(currentNcm.id_ncm) : null,
+              afterIdNcm: String(ncmRow.id_ncm),
+              beforeCode: String(currentNcm?.codigo ?? ""),
+              afterCode: targetCode,
+              createdTbNcmId,
+            };
             totalAffectedRows += res.count;
             expectedAffectedRows += expectedRows;
           }
@@ -559,6 +684,7 @@ export function createAnsgTransactionalExecutor(
             affectedRows: totalAffectedRows,
             expectedAffectedRows: expectedAffectedRows || expectedRows,
             gradeAudit,
+            ncmAudit,
           };
         });
       } finally {

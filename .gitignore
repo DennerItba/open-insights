@@ -12,6 +12,7 @@ dist
 dist-ssr
 release
 runtime/
+rtc-bundle/
 .output
 .vinxi
 .tanstack/**

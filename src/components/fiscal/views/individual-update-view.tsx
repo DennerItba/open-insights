@@ -251,8 +251,15 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
               {(!mit.ncmOficial || mit.ncmOficial.validFrom > effectiveDate || mit.ncmOficial.validTo < effectiveDate) && (
                 <Alert variant="destructive">
                   <AlertTitle>NCM exige correção antes de IBS/CBS</AlertTitle>
-                  <AlertDescription>
-                    Confirme a classificação fiscal. As opções por descrição abaixo são apenas sugestões e não comprovam enquadramento.
+                  <AlertDescription className="space-y-2">
+                    <p>
+                      Confirme a classificação fiscal. As opções por descrição abaixo são apenas sugestões e não comprovam enquadramento.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" size="sm" variant="outline" onClick={() => onNavigate("correcao-ncm")}>
+                        Abrir Correção Inteligente de NCM
+                      </Button>
+                    </div>
                     {mit.ncmCandidatesByDescription.filter(c => c.validFrom <= effectiveDate && c.validTo >= effectiveDate).map(c => (
                       <Button key={c.code} type="button" variant="outline" className="mt-2 block h-auto whitespace-normal text-left" onClick={() => { setProposedNcm(c.code); setSelectedFields({ ncm: true, cest: false, ibscbs: false }); }}>
                         {c.code} — {c.description}

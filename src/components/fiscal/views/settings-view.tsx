@@ -84,6 +84,8 @@ export function SettingsView({
 
   const diagQuery = useQuery({ queryKey: ["local", "diagnostics"], queryFn: () => localApi.getDiagnostics(false) });
   const writePolicyQuery = useQuery({ queryKey: ["local", "write-policy"], queryFn: localApi.getWritePolicy });
+  const ncmPolicyQuery = useQuery({ queryKey: ["local", "ncm-correction-policy"], queryFn: localApi.getNcmCorrectionPolicy });
+  const [savingNcmPolicy, setSavingNcmPolicy] = useState(false);
   const companyProfileQuery = useQuery({ queryKey: ["local", "company-profile"], queryFn: localApi.getCompanyProfile });
   const cnaeSearchQuery = useQuery({
     queryKey: ["local", "cnae-search", cnaeSearchTerm],
@@ -626,6 +628,78 @@ export function SettingsView({
       </Card>
       )}
 
+      {/* Política de Validação e Correção Automática de NCM (Seção 10) */}
+      {settingsTab === "gravacao" && ncmPolicyQuery.data?.policy && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <ShieldCheck className="size-4 text-primary" />
+              Validação e Correção Automática de NCM (Pré-requisito IBS/CBS)
+            </CardTitle>
+            <CardDescription>
+              Regras obrigatórias de segurança fiscal e preferências operacionais da pesquisa e correção de NCM antes de atualizar IBS/CBS.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {[
+                { key: "validateNcmBeforeIbsCbs", label: "Validar NCM antes de atualizar IBS/CBS", locked: true },
+                { key: "blockIbsCbsOnInvalidNcm", label: "Bloquear IBS/CBS quando o NCM estiver inválido", locked: true },
+                { key: "mandatoryBackupBeforeWrite", label: "Gerar backup antes das alterações", locked: true },
+                { key: "recordAuditHistory", label: "Registrar histórico das alterações", locked: true },
+                { key: "revalidateAfterWrite", label: "Revalidar dados após gravação", locked: true },
+                { key: "autoSyncOfficialNcm", label: "Atualizar tabela oficial NCM automaticamente", locked: false },
+                { key: "autoResearchNcmSuggestions", label: "Pesquisar sugestões de NCM automaticamente", locked: false },
+                { key: "allowBulkCorrectionWithApproval", label: "Permitir correção em massa mediante aprovação do operador", locked: false },
+                { key: "consultEntryXmlDocuments", label: "Consultar documentos fiscais de entrada (evidência auxiliar)", locked: false },
+              ].map((opt) => {
+                const policy = ncmPolicyQuery.data.policy;
+                const checked = Boolean(policy[opt.key as keyof typeof policy]);
+                return (
+                  <label
+                    key={opt.key}
+                    className={`flex items-center justify-between gap-3 rounded-md border p-2.5 ${opt.locked ? "bg-muted/30" : "cursor-pointer hover:border-primary/50"}`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={opt.locked || savingNcmPolicy}
+                        onChange={async (e) => {
+                          setSavingNcmPolicy(true);
+                          try {
+                            await localApi.saveNcmCorrectionPolicy({
+                              ...policy,
+                              [opt.key]: e.target.checked,
+                            });
+                            await queryClient.invalidateQueries({ queryKey: ["local", "ncm-correction-policy"] });
+                            await queryClient.invalidateQueries({ queryKey: ["local", "ncm-correction-latest"] });
+                            toast.success("Política de validação de NCM atualizada.");
+                          } catch (err) {
+                            toast.error(err instanceof Error ? err.message : "Erro ao salvar política de NCM.");
+                          } finally {
+                            setSavingNcmPolicy(false);
+                          }
+                        }}
+                      />
+                      <span className="font-medium">{opt.label}</span>
+                    </span>
+                    <Badge variant={opt.locked ? "default" : "outline"} className="shrink-0 text-[10px]">
+                      {opt.locked ? "Obrigatório" : checked ? "Ativado" : "Desativado"}
+                    </Badge>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="flex justify-end pt-1">
+              <Button type="button" size="sm" variant="secondary" onClick={() => onNavigate?.("correcao-ncm")}>
+                <ShieldCheck className="size-3.5" /> Abrir Correção de NCM
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Liberação Controlada de Gravação Fiscal (ANSG) */}
       {settingsTab === "gravacao" && (
       <Card className="border-primary/30">
@@ -846,6 +920,78 @@ export function SettingsView({
           </div>
         </CardContent>
       </Card>
+      )}
+
+      {/* Política de Validação e Correção Automática de NCM (Seção 10) */}
+      {settingsTab === "gravacao" && ncmPolicyQuery.data?.policy && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <ShieldCheck className="size-4 text-primary" />
+              Validação e Correção Automática de NCM (Pré-requisito IBS/CBS)
+            </CardTitle>
+            <CardDescription>
+              Regras obrigatórias de segurança fiscal e preferências operacionais da pesquisa e correção de NCM antes de atualizar IBS/CBS.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {[
+                { key: "validateNcmBeforeIbsCbs", label: "Validar NCM antes de atualizar IBS/CBS", locked: true },
+                { key: "blockIbsCbsOnInvalidNcm", label: "Bloquear IBS/CBS quando o NCM estiver inválido", locked: true },
+                { key: "mandatoryBackupBeforeWrite", label: "Gerar backup antes das alterações", locked: true },
+                { key: "recordAuditHistory", label: "Registrar histórico das alterações", locked: true },
+                { key: "revalidateAfterWrite", label: "Revalidar dados após gravação", locked: true },
+                { key: "autoSyncOfficialNcm", label: "Atualizar tabela oficial NCM automaticamente", locked: false },
+                { key: "autoResearchNcmSuggestions", label: "Pesquisar sugestões de NCM automaticamente", locked: false },
+                { key: "allowBulkCorrectionWithApproval", label: "Permitir correção em massa mediante aprovação do operador", locked: false },
+                { key: "consultEntryXmlDocuments", label: "Consultar documentos fiscais de entrada (evidência auxiliar)", locked: false },
+              ].map((opt) => {
+                const policy = ncmPolicyQuery.data.policy;
+                const checked = Boolean(policy[opt.key as keyof typeof policy]);
+                return (
+                  <label
+                    key={opt.key}
+                    className={`flex items-center justify-between gap-3 rounded-md border p-2.5 ${opt.locked ? "bg-muted/30" : "cursor-pointer hover:border-primary/50"}`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={opt.locked || savingNcmPolicy}
+                        onChange={async (e) => {
+                          setSavingNcmPolicy(true);
+                          try {
+                            await localApi.saveNcmCorrectionPolicy({
+                              ...policy,
+                              [opt.key]: e.target.checked,
+                            });
+                            await queryClient.invalidateQueries({ queryKey: ["local", "ncm-correction-policy"] });
+                            await queryClient.invalidateQueries({ queryKey: ["local", "ncm-correction-latest"] });
+                            toast.success("Política de validação de NCM atualizada.");
+                          } catch (err) {
+                            toast.error(err instanceof Error ? err.message : "Erro ao salvar política de NCM.");
+                          } finally {
+                            setSavingNcmPolicy(false);
+                          }
+                        }}
+                      />
+                      <span className="font-medium">{opt.label}</span>
+                    </span>
+                    <Badge variant={opt.locked ? "default" : "outline"} className="shrink-0 text-[10px]">
+                      {opt.locked ? "Obrigatório" : checked ? "Ativado" : "Desativado"}
+                    </Badge>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="flex justify-end pt-1">
+              <Button type="button" size="sm" variant="secondary" onClick={() => onNavigate?.("correcao-ncm")}>
+                <ShieldCheck className="size-3.5" /> Abrir Correção de NCM
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       {/* Diagnóstico Técnico (recolhido em Usuários e Acesso) */}
