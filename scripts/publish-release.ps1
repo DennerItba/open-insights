@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)]
   [ValidatePattern('^\d+\.\d+\.\d+$')]
   [string]$Version,
@@ -33,8 +33,8 @@ if (-not $DryRun) {
 $issPath = Join-Path $root "installer\wdtech-fiscal-manager.iss"
 if (Test-Path $issPath) {
   $issRaw = [System.IO.File]::ReadAllText($issPath, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
-  $issUpdated = [regex]::Replace($issRaw, '(#define MyAppVersion\s+)"[^"]+"', "`$1`"$Version`"", 1)
-  $issUpdated = [regex]::Replace($issUpdated, '(OutputBaseFilename=WDTECH-Fiscal-Manager-Setup-)[^\r\n]+', "`$1$Version", 1)
+  $issUpdated = [regex]::Replace($issRaw, '(#define MyAppVersion\s+)"[^"]+"', "`${1}`"$Version`"", 1)
+  $issUpdated = [regex]::Replace($issUpdated, '(OutputBaseFilename=WDTECH-Fiscal-Manager-Setup-)[^\r\n]+', "`${1}$Version", 1)
   if (-not $DryRun) {
     [System.IO.File]::WriteAllText($issPath, $issUpdated, $utf8NoBom)
   }
