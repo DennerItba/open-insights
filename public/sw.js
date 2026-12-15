@@ -1,6 +1,7 @@
 // Service Worker — WDTECH Fiscal Manager (PWA)
 // Política estrita de segurança: NUNCA faz cache de /api/*, credenciais ou dados fiscais sensíveis.
-const CACHE_NAME = "wdtech-fiscal-shell-v3";
+// Não intercepta navegações nem requisições cross-origin para evitar ERR_TOO_MANY_REDIRECTS em proxies/túneis.
+const CACHE_NAME = "wdtech-fiscal-shell-v4";
 const STATIC_ASSETS = [
   "/manifest.webmanifest",
   "/branding/wdtech-v2.ico",
@@ -15,7 +16,7 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(STATIC_ASSETS))
+      .then((cache) => cache.addAll(STATIC_ASSETS).catch(() => undefined))
       .then(() => self.skipWaiting()),
   );
 });
@@ -30,18 +31,17 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
-  // Jamais interceptar ou cachear requisições de API ou métodos de escrita
-  if (event.request.method !== "GET" || url.pathname.startsWith("/api/")) {
+  if (event.request.method !== "GET" || event.request.mode === "navigate") {
     return;
   }
-  // Cache-first apenas para assets estáticos de identidade visual e manifesto
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) {
+    return;
+  }
+  // Cache-first exclusivamente para assets estáticos de identidade visual e manifesto
   if (STATIC_ASSETS.includes(url.pathname)) {
     event.respondWith(
       caches.match(event.request).then((cached) => cached || fetch(event.request)),
     );
-    return;
   }
-  // Demais rotas: network-first sem persistir dados sensíveis em cache
-  event.respondWith(fetch(event.request));
 });

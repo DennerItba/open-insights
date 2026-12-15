@@ -15,6 +15,55 @@ export type HealthInfo = {
   ncmAvailable: boolean;
 };
 
+export type AppUpdateStatus = {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  canAutoApply?: boolean;
+  message?: string | null;
+  downloadUrl: string | null;
+  packageName?: string | null;
+  packageUrl?: string | null;
+  packageSize?: number | null;
+  releaseUrl: string;
+  releaseNotes: string;
+  publishedAt: string | null;
+  assetSize?: number | null;
+  checkedAt?: string | null;
+  repository?: string;
+  errorReason?: string | null;
+  noStableRelease?: boolean;
+  checkFailed?: boolean;
+};
+
+export type InAppUpdateJob = {
+  id: string;
+  status: "running" | "restarting" | "failed";
+  stage: "checking" | "downloading" | "verifying" | "extracting" | "applying" | "restarting" | "failed";
+  stageLabel: string;
+  progress: number;
+  currentVersion: string;
+  targetVersion: string | null;
+  downloadedBytes: number;
+  totalBytes: number;
+  sha256: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+};
+
+export type InAppUpdateStatusResponse = {
+  job: InAppUpdateJob | null;
+  lastResult: {
+    ok: boolean;
+    rolledBack?: boolean;
+    version: string;
+    appliedAt: string;
+    error?: string;
+    message?: string;
+  } | null;
+};
+
 export type LocalSession = {
   operatorName: string;
   role: "administrador" | "analista_fiscal" | "aprovador_fiscal" | "operador_autorizado" | "auditor";
@@ -237,8 +286,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   });
-  const body = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  const body = (await res.json().catch(() => ({}))) as { error?: string; authRequired?: boolean } & T;
   if (!res.ok) {
+    if (res.status === 401 && body.authRequired && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("wdtech:auth-required"));
+    }
     throw new Error(body.error || `Falha na requisição (HTTP ${res.status}).`);
   }
   return body as T;
@@ -280,6 +332,47 @@ export type NcmVersionItem = {
   savedAt: string;
 };
 
+export type OfficialRtcInspection = {
+  status: string;
+  reason: string;
+  engine?: "regular" | "simples" | null;
+  simulatedData?: boolean;
+  referenceDate?: string;
+  ncmInfo?: { tributadoPeloImpostoSeletivo: boolean; temAliquotaAdValorem?: boolean; temAliquotaAdRem?: boolean; aliquotaAdValorem?: number; aliquotaAdRem?: number };
+  classification?: { codigo: string; descricao?: string; descricaoTratamentoTributario?: string; percentualReducaoCbs?: number; percentualReducaoIbsUf?: number; percentualReducaoIbsMun?: number } | null;
+  activities?: Array<{ codigo?: string; descricao?: string; disponivel?: boolean }> | null;
+};
+export type OfficialRtcOperation = {
+  referenceDate: string; documentType: "55" | "65"; ncm: string; cst: string; cClassTrib: string;
+  baseCalculo: string; uf?: string; municipio?: string; quantidade?: string; unidade?: string;
+  aliquotasNominais?: { cbs: string; ibsEstadual: string; ibsMunicipal: string; impostoSeletivo?: { adValorem?: string; adRem?: string } };
+  impostoSeletivo?: { cst: string; cClassTrib: string; baseCalculo: string; quantidade: string; unidade: string; impostoInformado: string };
+  cAtivSN?: string; pIBSSN?: string; pCBSSN?: string; valorImpostoSeletivo?: string;
+};
+export type OfficialRtcCalculation = { engine: string; status: string; items: unknown[]; total?: unknown; simulatedData?: boolean; reason?: string };
+export type OfficialRtcXmlOperation = OfficialRtcOperation & { regime: string };
+export type OfficialRtcErrorDescription = { codigo: string; titulo: string; descricao: string };
+export type OfficialRtcLegalBasis = {
+  codigoClassificacaoTributaria?: string;
+  descricaoClassificacaoTributaria?: string;
+  codigoSituacaoTributaria?: string;
+  descricaoSituacaoTributaria?: string;
+  conjuntoTributo?: string;
+  texto?: string;
+  textoCurto?: string;
+  referenciaNormativa?: string;
+};
+export type OfficialRtcReferenceRate = { aliquotaReferencia?: number | string; aliquotaPropria?: number | string; formaAplicacao?: string };
+export type OfficialRtcReferenceRates = {
+  referenceDate: string;
+  uniao: { available: boolean; value: OfficialRtcReferenceRate | null; error?: string; status?: number | null };
+  uf: { available: boolean; value: OfficialRtcReferenceRate | null; error?: string; status?: number | null };
+  municipio: { available: boolean; value: OfficialRtcReferenceRate | null; error?: string; status?: number | null };
+  warnings: string[];
+};
+export type OfficialRtcXmlType = { nome: string; mnemonico: string; versaoNotaTecnica: string };
+export type OfficialRtcXmlResult = { documentType: string; xml: string; simulatedData: false; version?: string | null; calculation: unknown };
+export type OfficialRtcXmlValidation = { valid: boolean; documentType: string; subtype: string; simulatedData: boolean; version?: string | null };
 export type MitAnalysisResult = {
   produto: {
     id: string;
@@ -350,6 +443,7 @@ export type MitAnalysisResult = {
     vigencia: string;
     situacaoValidacao: string;
   }>;
+  officialRtc?: OfficialRtcInspection | null;
   matchedProducts?: Array<{ id: string; descricao: string; ean: string; ncm: string; cest: string }>;
   contextoEmpresa?: {
     cnpj: string;
@@ -371,17 +465,30 @@ export type MassAuditJobView = {
   status: "running" | "completed" | "cancelled" | "failed";
   startedAt: string;
   finishedAt: string | null;
+  elapsedMs?: number;
   error: string | null;
   progress: number;
+  context?: {
+    regimeId: string | null;
+    regimeLabel: string | null;
+    referenceDate: string;
+  } | null;
   reference: { sha256: string; checkedAt: string; count: number; published: string; act: string } | null;
   metrics: {
     totalProdutos: number;
     produtosAnalisados: number;
+    conformes?: number;
+    revisaoEspecializada?: number;
     semNcm: number;
     ncmFormatoInvalido: number;
     ncmNaoLocalizado: number;
+    ncmInvalidaErp?: number;
     eanInvalido: number;
+    semEan?: number;
     cestPendente: number;
+    cobertosIbsCbs?: number;
+    semIbsCbs?: number;
+    isCandidatos?: number;
     classificacaoInsuficiente: number;
     divergenciasIdentificadas: number;
     aguardandoRevisao: number;
@@ -396,8 +503,12 @@ export type MassAuditJobView = {
     ncm: string;
     ncmOficialDesc: string;
     cest: string;
+    cstIbsCbs?: string;
+    cClassTrib?: string;
+    origemIbsCbs?: string;
     status: string;
     flags: string[];
+    problemas?: string[];
   }>;
 };
 
@@ -658,6 +769,9 @@ export type SystemDiagnostics = {
 
 export const localApi = {
   health: () => requestJson<HealthInfo>("/api/health"),
+  getAppUpdate: (force = false) => requestJson<AppUpdateStatus>(force ? "/api/app-update?force=1" : "/api/app-update"),
+  applyAppUpdate: () => requestJson<InAppUpdateJob>("/api/app-update/apply", { method: "POST" }),
+  getAppUpdateStatus: () => requestJson<InAppUpdateStatusResponse>("/api/app-update/status"),
   getSession: () => requestJson<LocalSession>("/api/session"),
   saveSession: (payload: { operatorName: string; role: LocalSession["role"] }) =>
     requestJson<LocalSession>("/api/session", { method: "POST", body: JSON.stringify(payload) }),
@@ -741,9 +855,32 @@ export const localApi = {
       segments: Record<string, string>;
       localCatalog: { count: number; act: string; importedAt: string; sha256: string } | null;
     }>(`/api/fiscal/cest/lookup?ncm=${encodeURIComponent(ncm)}`),
+  getOfficialRtcStatus: () => requestJson<Record<"regular" | "simples", { available: boolean; version?: unknown; error?: string }>>("/api/rtc/official/status"),
+  inspectOfficialRtc: (payload: Pick<OfficialRtcOperation, "ncm" | "cst" | "cClassTrib" | "referenceDate" | "documentType"> & { cAtivSN?: string; anexos?: string }) => requestJson<OfficialRtcInspection>("/api/rtc/official/inspect", { method: "POST", body: JSON.stringify(payload) }),
+  getOfficialRtcCandidates: (payload: { ncm: string; referenceDate: string; documentType: "55" | "65"; cst?: string; query?: string }) =>
+    requestJson<{ items: Array<{codigo:string;cst:string;descricao?:string;descricaoTratamentoTributario?:string}>; truncated:boolean; failed:number; reason:string }>("/api/rtc/official/candidates", { method: "POST", body: JSON.stringify(payload) }),
+  calculateOfficialRtc: (payload: OfficialRtcOperation) => requestJson<OfficialRtcCalculation>("/api/rtc/official/calculate", { method: "POST", body: JSON.stringify(payload) }),
+  getOfficialRtcError: (engine: "regular" | "simples", code: string) =>
+    requestJson<OfficialRtcErrorDescription>(`/api/rtc/official/error?engine=${encodeURIComponent(engine)}&code=${encodeURIComponent(code)}`),
+  getOfficialRtcLegalBases: (referenceDate: string) =>
+    requestJson<{ referenceDate: string; items: OfficialRtcLegalBasis[]; simulatedData: boolean; version?: string | null }>(`/api/rtc/official/legal-bases?referenceDate=${encodeURIComponent(referenceDate)}`),
+  getOfficialRtcReferenceRates: (payload: { referenceDate: string; ufCode?: string; municipalityCode?: string }) => {
+    const query = new URLSearchParams({ referenceDate: payload.referenceDate });
+    if (payload.ufCode) query.set("ufCode", payload.ufCode);
+    if (payload.municipalityCode) query.set("municipalityCode", payload.municipalityCode);
+    return requestJson<OfficialRtcReferenceRates>(`/api/rtc/official/reference-rates?${query.toString()}`);
+  },
+  calculateOfficialRtcUnifiedBase: (payload: { kind: "nf-e" | "nfse"; payload: Record<string, unknown> }) =>
+    requestJson<Record<string, unknown> & { simulatedData?: boolean; version?: string | null }>("/api/rtc/official/base-unified", { method: "POST", body: JSON.stringify(payload) }),
+  getOfficialRtcXmlTypes: (action: "generate" | "validate" = "generate") =>
+    requestJson<OfficialRtcXmlType[]>(`/api/rtc/official/xml/types?action=${action}`),
+  generateOfficialRtcXml: (payload: OfficialRtcXmlOperation) =>
+    requestJson<OfficialRtcXmlResult>("/api/rtc/official/xml/generate", { method: "POST", body: JSON.stringify(payload) }),
+  validateOfficialRtcXml: (payload: { xml: string; documentType: string; subtype: "grupo" | "nota" }) =>
+    requestJson<OfficialRtcXmlValidation>("/api/rtc/official/xml/validate", { method: "POST", body: JSON.stringify(payload) }),
   analyzeMit: (payload: { query?: string; product?: Record<string, unknown>; referenceDate?: string }) =>
     requestJson<MitAnalysisResult>("/api/mit/analyze", { method: "POST", body: JSON.stringify(payload) }),
-  startMassAudit: () => requestJson<{ id: string; status: string; companyId: string }>("/api/audit/jobs", { method: "POST" }),
+  startMassAudit: (referenceDate?: string) => requestJson<{ id: string; status: string; companyId: string }>("/api/audit/jobs", { method: "POST", body: JSON.stringify({ referenceDate }) }),
   getMassAuditJob: (id: string, params: { filter?: string; q?: string; page?: number; pageSize?: number } = {}) => {
     const qs = new URLSearchParams();
     if (params.filter) qs.set("filter", params.filter);
@@ -762,7 +899,95 @@ export const localApi = {
     if (params.pageSize) qs.set("pageSize", String(params.pageSize));
     return requestJson<{ available: boolean; job: MassAuditJobView | null }>(`/api/audit/latest?${qs.toString()}`);
   },
+  getMassAuditExportUrl: (params: { jobId?: string; filter?: string; q?: string; format?: "csv" | "json" } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.jobId) qs.set("jobId", params.jobId);
+    if (params.filter) qs.set("filter", params.filter);
+    if (params.q) qs.set("q", params.q);
+    if (params.format) qs.set("format", params.format);
+    const base = getConnectorBaseUrl();
+    const path = `/api/audit/export?${qs.toString()}`;
+    return base ? `${base}${path}` : path;
+  },
   getReformaOverview: () => requestJson<ReformaOverview>("/api/reforma/overview"),
+  getRtcCatalog: (params: { q?: string; cst?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    if (params.cst) qs.set("cst", params.cst);
+    return requestJson<{
+      available: boolean;
+      snapshot: {
+        sha256: string;
+        source: string;
+        sourceOrigin?: string;
+        version: string;
+        versionDescription?: string;
+        publishedAt: string;
+        checkedAt: string;
+        cstCount: number;
+        cClassTribCount: number;
+        totalCount: number;
+      } | null;
+      autoSync: {
+        enabled: boolean;
+        dailyTime: string;
+        nextRunAt: string | null;
+        lastRunAt: string | null;
+      } | null;
+      csts: Array<{
+        cst: string;
+        descricao: string;
+        indGIbsCbs: boolean;
+        indGIbsCbsMono: boolean;
+        indGRed: boolean;
+        indGDif: boolean;
+        indGCredPres: boolean;
+        validFrom: string;
+        validTo: string;
+      }>;
+      classtribs: Array<{
+        cst: string;
+        cClassTrib: string;
+        nome: string;
+        descricao: string;
+        lc214: string;
+        fundamentoTexto?: string | null;
+        tipoAliquota: string;
+        reducaoIbs: number | null;
+        reducaoIbsMun?: number | null;
+        reducaoCbs: number | null;
+        nomenclatura?: string | null;
+        anexo: string | null;
+        indNfe: boolean;
+        indNfce: boolean;
+        updatedAt?: string | null;
+      }>;
+      totalClassTribs: number;
+    }>(`/api/rtc/catalog?${qs.toString()}`);
+  },
+  syncRtcOfficial: (referenceDate?: string) =>
+    requestJson<{
+      ok: boolean;
+      origin: "rfb_online" | "rfb_local_fallback";
+      fallbackUsed: boolean;
+      version: string;
+      publishedAt: string;
+      description: string;
+      snapshot: ReformaOverview["rtcStatus"];
+      diff: {
+        changed: boolean;
+        initialSync: boolean;
+        previousVersion: string | null;
+        addedCsts: number;
+        removedCsts: number;
+        addedClassTribs: number;
+        removedClassTribs: number;
+        updatedClassTribs: number;
+      };
+    }>("/api/rtc/sync-official", {
+      method: "POST",
+      body: JSON.stringify(referenceDate ? { referenceDate } : {}),
+    }),
   syncRtcFromAnsg: () =>
     requestJson<{ ok: boolean; snapshot: ReformaOverview["rtcStatus"] }>("/api/rtc/sync-ansg", { method: "POST" }),
   importRtcJson: (payload: Record<string, unknown>) =>
@@ -822,6 +1047,37 @@ export const localApi = {
       canCurrentUserExecute?: boolean;
       blockReasons?: string[];
     }>(`/api/proposals?status=${encodeURIComponent(status)}`),
+  getGradeImpact: (productId: string) => requestJson<{idGradeTrib:string;sharedProductsCount:number;sharedCompaniesCount:number;isHomogeneousNcm:boolean;scopeHash:string;sharedSample:Array<{id_prod:string;descricao:string;ncm:string}>}|null>("/api/ansg/grade-impact",{method:"POST",body:JSON.stringify({productId})}),
+  getNereusConfigTrib: (referenceDate?: string) =>
+    requestJson<NereusConfigTribListResponse>(
+      `/api/ansg/config-trib${referenceDate ? `?referenceDate=${encodeURIComponent(referenceDate)}` : ""}`,
+    ),
+  generateNereusConfigTrib: (payload: {
+    modo: "NCM" | "PRODUTO" | "AMBOS";
+    dryRun: boolean;
+    atualizarGrades?: boolean;
+    validarComRfb?: boolean;
+    referenceDate?: string;
+    regimeOverride?: string | null;
+  }) =>
+    requestJson<NereusConfigTribGenerateResponse>("/api/ansg/config-trib/generate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  startNereusConfigTribJob: (payload: {
+    modo: "NCM" | "PRODUTO" | "AMBOS";
+    dryRun: boolean;
+    atualizarGrades?: boolean;
+    validarComRfb?: boolean;
+    referenceDate?: string;
+    regimeOverride?: string | null;
+  }) =>
+    requestJson<NereusConfigTribJobView>("/api/ansg/config-trib/jobs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getNereusConfigTribJob: (jobId: string) =>
+    requestJson<NereusConfigTribJobView>(`/api/ansg/config-trib/jobs/${encodeURIComponent(jobId)}`),
   createProposal: (payload: Record<string, unknown>) =>
     requestJson<FiscalProposal>("/api/proposals", { method: "POST", body: JSON.stringify(payload) }),
   approveProposal: (id: string) =>
@@ -877,6 +1133,8 @@ export const localApi = {
     }),
   getCompanyProfile: () =>
     requestJson<{ available: boolean; profile: CompanyFiscalProfile | null }>("/api/company/profile"),
+  confirmCompanyFiscalRegime: (payload: { regime: string; validFrom: string; validTo: string }) =>
+    requestJson<{ ok: boolean; profile: CompanyFiscalProfile }>("/api/company/regime", { method: "POST", body: JSON.stringify(payload) }),
   syncCompanyProfile: () =>
     requestJson<{ ok: boolean; profile: CompanyFiscalProfile }>("/api/company/profile/sync", { method: "POST" }),
   searchCnae: (q: string, limit = 20) =>
@@ -1025,6 +1283,8 @@ export type CompanyFiscalProfile = {
   opcaoPeloSimples: boolean | null;
   opcaoPeloMei: boolean | null;
   regimeTributario: { codigo: string; descricao: string; origem: string };
+  fiscalContext?: { regime: string | null; source: string; confirmed: boolean; crt: string; cnpj: string };
+  regimeConfirmations?: { regime: string; validFrom: string; validTo: string }[];
   cnaePrincipal: CompanyCnaeItem | null;
   cnaesSecundarios: CompanyCnaeItem[];
   fonteCnpj: string | null;
@@ -1083,4 +1343,121 @@ export type PgBackupVerification = {
   mtime: string;
   tocEntries: number;
   restorableVerified: boolean;
+};
+
+export type NereusConfigTribItem = {
+  id: string;
+  descricao: string;
+  ativo: boolean;
+  tributo: string;
+  cst: string;
+  cstDescricao: string;
+  classtrib: string;
+  nomeClassTrib: string;
+  lc214: string;
+  reducaoIbs: number | null;
+  reducaoCbs: number | null;
+  qtdNcm: number;
+  qtdProd: number;
+  qtdTipoDcto: number;
+  qtdDcto: number;
+};
+
+export type NereusRegimePolicy = {
+  regimeId: string;
+  regimeLabel: string;
+  origem: string;
+  confirmed: boolean;
+  referenceDate: string;
+  estrategia: "mei_dispensa" | "simples_2026_dispensa" | "simples_2027_das" | "regime_regular";
+  estrategiaLabel: string;
+  fundamentoLegal: string;
+  explicacao: string;
+  permiteAtualizarGrades: boolean;
+  usaValidacaoNcmRfb: boolean;
+};
+
+export type NereusConfigTribListResponse = {
+  total: number;
+  totalGeral?: number;
+  regimePolicy?: NereusRegimePolicy | null;
+  resumo: {
+    totalAtivos: number;
+    comNcm: number;
+    comEan: number;
+    cobertosConfigTrib: number;
+    gradesLinhasAtivas: number;
+    gradesComIbsCbs: number;
+  };
+  configuracoes: NereusConfigTribItem[];
+  erpWriteEnabled: boolean;
+  canCurrentUserExecute?: boolean;
+  blockReasons?: string[];
+};
+
+export type NereusConfigTribRuleSummary = {
+  idConfigTrib: string | null;
+  cst: string;
+  cstDescricao: string;
+  classtrib: string;
+  nomeClassTrib: string;
+  lc214: string;
+  descricao: string;
+  reducaoIbs: number | null;
+  reducaoCbs: number | null;
+  motivo: string;
+  validadoRfb: boolean;
+  qtdProdutos: number;
+  qtdNcms: number;
+  amostra: Array<{
+    idProd: string;
+    descricao: string;
+    ean: string;
+    ncm: string;
+    cstAtual: string;
+  }>;
+};
+
+export type NereusConfigTribGenerateResponse = {
+  ok: boolean;
+  simulacao: boolean;
+  modo: "NCM" | "PRODUTO" | "AMBOS";
+  referenceDate: string;
+  regimePolicy?: NereusRegimePolicy;
+  rfbValidacaoAtiva: boolean;
+  paresValidadosRfb: number;
+  totalProdutosAtivos: number;
+  perfilEmpresa: {
+    id: string;
+    razao: string;
+    fantasia: string;
+    cnpj: string;
+    crt: number;
+    regime: string;
+    simplesNacional: boolean;
+  };
+  configsCriadas: number;
+  configsReutilizadas: number;
+  configsDesativadas?: number;
+  detalhesProdInseridos: number;
+  detalhesNcmInseridos: number;
+  gradesAtualizadas: number;
+  cenariosGradeAtualizados: number;
+  resumoRegras: NereusConfigTribRuleSummary[];
+  mensagem: string;
+};
+
+export type NereusConfigTribJobView = {
+  jobId: string;
+  status: "running" | "completed" | "failed";
+  dryRun: boolean;
+  modo: "NCM" | "PRODUTO" | "AMBOS";
+  percent: number;
+  stage: string;
+  detail: string;
+  startedAt: string;
+  finishedAt: string | null;
+  elapsedMs: number;
+  result: NereusConfigTribGenerateResponse | null;
+  error: string | null;
 };

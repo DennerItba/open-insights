@@ -1,3 +1,4 @@
+import { selectiveTaxReview } from "./fiscal-regime.mjs";
 import { normalizeNcm } from "../src/services/fiscal-local-core.js";
 import { matchCestForNcm, normalizeCest } from "./cest.mjs";
 import { validateCstAndClassTrib } from "./rtc-catalog.mjs";
@@ -31,6 +32,33 @@ export const LEGAL_BASE = [
     resumo: "Institui o Comitê Gestor do IBS (CGIBS), regulamenta o contencioso administrativo do IBS, normas gerais do ITCMD e ajustes na LC 214/2025 e LC 123/2006.",
   },
   {
+    id: "lc-123-2006",
+    norma: "Lei Complementar nº 123/2006 (Simples Nacional)",
+    publicacao: "2006-12-14",
+    vigencia: "2006-12-14 a vigente",
+    orgao: "Presidência da República / Planalto",
+    url: "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp123.htm",
+    resumo: "Estatuto Nacional da Microempresa e da Empresa de Pequeno Porte; disciplina o recolhimento unificado no DAS, MEI e a convivência/opção regular de IBS e CBS na transição.",
+  },
+  {
+    id: "lc-87-1996",
+    norma: "Lei Complementar nº 87/1996 (Lei Kandir — ICMS)",
+    publicacao: "1996-09-13",
+    vigencia: "1996-09-13 a 2032-12-31 (transição)",
+    orgao: "Presidência da República / Planalto",
+    url: "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp87.htm",
+    resumo: "Normas gerais do ICMS sobre circulação de mercadorias e serviços de transporte/comunicação, com redução escalonada entre 2029 e 2032 na transição para o IBS.",
+  },
+  {
+    id: "lc-116-2003",
+    norma: "Lei Complementar nº 116/2003 (ISSQN)",
+    publicacao: "2003-07-31",
+    vigencia: "2003-07-31 a 2032-12-31 (transição)",
+    orgao: "Presidência da República / Planalto",
+    url: "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp116.htm",
+    resumo: "Normas gerais do Imposto Sobre Serviços de Qualquer Natureza (ISSQN) e lista de serviços, com redução progressiva de 2029 a 2032 até a substituição integral pelo IBS.",
+  },
+  {
     id: "dec-12955-2026",
     norma: "Decreto nº 12.955/2026",
     publicacao: "2026-04-29",
@@ -54,7 +82,7 @@ export const LEGAL_BASE = [
     publicacao: "2026-10-30",
     vigencia: "2026-01-01 a vigente",
     orgao: "Portal Nacional NF-e / ENCAT / RFB",
-    url: "https://www.nfe.fazenda.gov.br/portal/listaConteudo.aspx?AspxAutoDetectCookieSupport=1&tipoConteudo=%2FNJarYc9nus%3D",
+    url: "https://www.nfe.fazenda.gov.br/portal/listaConteudo.aspx?tipoConteudo=%2FNJarYc9nus%3D",
     resumo: "Publica as tabelas de domínio oficiais de CST IBS/CBS, cClassTrib, regras de validação de grupos tributários e compatibilidade por modelo de documento (NF-e / NFC-e).",
   },
   {
@@ -160,7 +188,7 @@ export const TAX_TREATMENTS = [
   { id: "transferencia", nome: "Transferências", cstTipico: "410", fundamento: "LC 214/2025, art. 6º, II", condicoes: "Remessa de bens entre estabelecimentos do mesmo titular.", excecoes: "Conferir obrigações acessórias e CFOP." },
   { id: "exportacao", nome: "Exportações", cstTipico: "410", fundamento: "CF/88; LC 214/2025, arts. 79 a 81", condicoes: "Exportação direta ou indireta de bens e serviços com manutenção integral de créditos.", excecoes: "Exige comprovação efetiva da saída ao exterior." },
   { id: "importacao", nome: "Importações", cstTipico: "000", fundamento: "LC 214/2025, arts. 63 a 78", condicoes: "Incidência de IBS e CBS na importação de bens materiais, imateriais e serviços.", excecoes: "Regimes aduaneiros especiais e imunidades." },
-  { id: "imposto_seletivo", nome: "Imposto Seletivo (IS)", cstTipico: "IS", fundamento: "EC 132/2023; LC 214/2025, arts. 409 a 440", condicoes: "Bens prejudiciais à saúde ou ao meio ambiente (veículos, embarcações, cigarros, bebidas alcoólicas e açucaradas, minerais extraídos).", excecoes: "Vigência a partir de 2027; alíquotas definidas em lei ordinária." },
+  { id: "imposto_seletivo", nome: "Imposto Seletivo (IS)", cstTipico: "IS", fundamento: "EC 132/2023; LC 214/2025, arts. 409 a 440", condicoes: "Bens prejudiciais à saúde ou ao meio ambiente (veículos, embarcações, cigarros, bebidas alcoólicas e açucaradas, minerais extraídos).", excecoes: "Vigência a partir de 2027; alíquotas de 2027 disciplinadas pela MP 1.399/2026, sujeita a alterações e conversão." },
 ];
 
 export const COMMERCIAL_SEGMENTS = [
@@ -249,13 +277,20 @@ export function evaluateReformaAudit({
   const cClassTrib = String(product.cClassTrib || "").trim();
 
   const stage = getTransitionStage(referenceDate);
-  const regimeInfo = COMPANY_REGIMES[companyRegime] ?? COMPANY_REGIMES.lucro_real;
+  const regimeInfo = COMPANY_REGIMES[companyRegime] ?? { id: "nao_confirmado", nome: "Regime não confirmado", recolheIbsCbsForaDas: null, observacao: "Confirme a classificação e a vigência da empresa." };
 
   const issues = [];
   let hasDivergence = false;
   let hasIncomplete = false;
   let hasSourceUnavailable = false;
   let hasUnparameterized = false;
+
+  if (regimeInfo.id === "nao_confirmado") {
+    hasIncomplete = true;
+    issues.push({ campo: "Regime tributário", severidade: "alta", mensagem: regimeInfo.observacao });
+  }
+  const impostoSeletivo = selectiveTaxReview(referenceDate, ncmRaw);
+  if (impostoSeletivo.status === "candidato_anexo_xvii") issues.push({ campo: "IS", severidade: "alta", mensagem: "NCM candidato ao IS: verificar exceções, operação e sujeito passivo antes de aplicar alíquota." });
 
   if (conflictingRules) {
     issues.push({ campo: "Regra Tributária", severidade: "alta", mensagem: "Conflito detectado entre referências/regras normativas aplicáveis; bloqueado para revisão especializada." });
@@ -293,7 +328,7 @@ export function evaluateReformaAudit({
   // CST IBS/CBS + cClassTrib
   const rtcCheck = validateCstAndClassTrib(rtcCatalog, cstIbsCbs, cClassTrib, referenceDate, documentType);
   if (rtcCheck.status === "ausente") {
-    if (regimeInfo.recolheIbsCbsForaDas) {
+    if (regimeInfo.recolheIbsCbsForaDas === true) {
       hasIncomplete = true;
       issues.push({ campo: "IBS/CBS", severidade: "alta", mensagem: `CST IBS/CBS e cClassTrib ausentes para empresa no regime "${regimeInfo.nome}".` });
     } else {
@@ -325,6 +360,7 @@ export function evaluateReformaAudit({
     referenceDate,
     stage,
     regime: regimeInfo,
+    impostoSeletivo,
     rtcValidation: rtcCheck,
     classificacao,
     classificacaoLabel: AUDIT_STATUSES[classificacao],

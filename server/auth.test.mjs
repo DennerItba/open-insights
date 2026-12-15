@@ -48,10 +48,18 @@ test("Provisionamento seguro sem senha fixa pública, hash scrypt, RBAC e sessõ
       /já foi concluído/,
     );
 
-    const mgr = createSessionManager();
+    const mgr = createSessionManager({ dataDir: dir });
     const adminSess = await mgr.login({ username: "admin", password: "AdminSecure#2026", dataDir: dir });
     assert.equal(adminSess.role, "administrador");
     await assert.rejects(mgr.login({ username: "admin", password: "wrong", dataDir: dir }), /inválidos/);
+
+    // Sessão persistida com hash SHA-256 sobrevive ao reinício do servidor sem gravar token puro
+    await new Promise((r) => setTimeout(r, 40));
+    const sessionsFileRaw = await readFile(join(dir, "auth-sessions.json"), "utf8");
+    assert.ok(!sessionsFileRaw.includes(adminSess.token), "Token puro não deve ser gravado em disco");
+    const mgrAfterRestart = createSessionManager({ dataDir: dir });
+    const restored = mgrAfterRestart.getSessionFromRequest({ headers: { cookie: `wdtech_session=${adminSess.token}` } });
+    assert.equal(restored?.username, "admin");
 
     // Criação de usuário individual com perfil Analista Fiscal
     const created = await createAuthUser(
@@ -179,6 +187,32 @@ test("Bloqueio de acesso externo enquanto senha padrão estiver ativa, troca obr
       headers: { "cf-connecting-ip": "203.0.113.10", cookie: cookieAuditor },
     });
     assert.equal(forbiddenUsers.status, 403);
+    // O perfil autenticado nunca pode herdar o administrador legado do arquivo session.json.
+    const auditorHeaders = { "cf-connecting-ip": "203.0.113.10", cookie: cookieAuditor, "content-type": "application/json" };
+    const auditSession = await fetch(`${baseUrl}/api/session`, { headers: auditorHeaders });
+    assert.equal(auditSession.status, 200);
+    const sessionView = await auditSession.json();
+    assert.equal(sessionView.role, "auditor");
+    assert.equal(sessionView.permissions.executeUpdate, false);
+    assert.equal(Object.hasOwn(sessionView, "token"), false);
+    for (const path of ["/api/session", "/api/config/save", "/api/ansg/test", "/api/write-policy/enable",
+      "/api/write-policy/disable", "/api/write-policy/verify-backup", "/api/proposals/11111111-1111-4111-8111-111111111111/approve",
+      "/api/proposals/11111111-1111-4111-8111-111111111111/reject", "/api/proposals/11111111-1111-4111-8111-111111111111/apply",
+      "/api/revert/11111111-1111-4111-8111-111111111111/apply"]) {
+      const forbidden = await fetch(baseUrl + path, {
+        method: "POST", headers: auditorHeaders, body: JSON.stringify({ role: "administrador" }),
+      });
+      assert.equal(forbidden.status, 403, path);
+    }
+    const localAnonymous = await fetch(baseUrl + "/api/config");
+    assert.equal(localAnonymous.status, 401);
+    // Sem conexão real, a simulação não pode fabricar o estado atual do produto.
+    const noDatabase = await fetch(baseUrl + "/api/proposals/11111111-1111-4111-8111-111111111111/simulate", {
+      method: "POST", headers: { cookie: cookieRemote, "content-type": "application/json" }, body: "{}",
+    });
+    assert.equal(noDatabase.status, 400);
+    assert.match((await noDatabase.json()).error, /ANSG real/);
+
   } finally {
     server.close();
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});

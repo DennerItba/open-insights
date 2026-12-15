@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 
 import { syncIbgeMunicipios, syncOfficialNcm } from "./central-catalog.mjs";
 import { createNotification } from "./notifications.mjs";
+import { ensureRtcCatalogFresh, syncOfficialRtcFromRfb } from "./rtc-catalog.mjs";
 import { getOfficialSourcesStatus } from "./sources.mjs";
 import { appendAuditLog, getDataDir } from "./store.mjs";
 
@@ -23,9 +24,10 @@ export function defaultUpdateConfig(dataDir = getDataDir()) {
     notificationsEnabled: true,
     retentionPolicy: "manter_todas_versoes",
     dataDir,
-    enabledSources: ["ncm", "municipios_ibge", "fontes_oficiais"],
+    enabledSources: ["ncm", "ibs_cbs", "municipios_ibge", "fontes_oficiais"],
     sourceFrequencies: {
       ncm: "diaria",
+      ibs_cbs: "diaria",
       municipios_ibge: "semanal",
       fontes_oficiais: "diaria",
     },
@@ -56,6 +58,14 @@ export async function loadUpdateConfig(dataDir = getDataDir()) {
       ...parsed,
       dataDir,
     };
+    // Garante migração automática de instalações anteriores para incluir IBS/CBS direto da RFB
+    if (
+      Array.isArray(merged.enabledSources) &&
+      !merged.enabledSources.includes("ibs_cbs") &&
+      parsed.ibsCbsAutoSyncExplicitlyDisabled !== true
+    ) {
+      merged.enabledSources = [...merged.enabledSources, "ibs_cbs"];
+    }
     merged.nextRunAt = merged.autoUpdateEnabled ? computeNextRunIso(merged.dailyTime) : null;
     return merged;
   } catch {
@@ -98,6 +108,9 @@ export async function saveUpdateConfig(next, { dataDir = getDataDir(), launcherP
     timeoutMs: Number(next.timeoutMs) >= 5000 && Number(next.timeoutMs) <= 120_000 ? Number(next.timeoutMs) : current.timeoutMs,
     notificationsEnabled: next.notificationsEnabled !== undefined ? Boolean(next.notificationsEnabled) : current.notificationsEnabled,
     enabledSources: Array.isArray(next.enabledSources) ? next.enabledSources.map(String) : current.enabledSources,
+    ibsCbsAutoSyncExplicitlyDisabled: Array.isArray(next.enabledSources)
+      ? !next.enabledSources.map(String).includes("ibs_cbs")
+      : Boolean(current.ibsCbsAutoSyncExplicitlyDisabled),
     sourceFrequencies: next.sourceFrequencies && typeof next.sourceFrequencies === "object" ? next.sourceFrequencies : current.sourceFrequencies,
     lastRunAt: next.lastRunAt !== undefined ? next.lastRunAt : current.lastRunAt,
   };
@@ -137,13 +150,13 @@ async function runWithRetry(fn, maxRetries, isCancelled) {
   throw lastError;
 }
 
-export function startUpdateRun({ targets = ["ncm", "municipios_ibge", "fontes_oficiais"], dataDir = getDataDir(), fetchImpl = fetch } = {}) {
+export function startUpdateRun({ targets = ["ncm", "ibs_cbs", "municipios_ibge", "fontes_oficiais"], dataDir = getDataDir(), fetchImpl = fetch } = {}) {
   if (activeRunId && updateJobs.get(activeRunId)?.status === "running") {
     throw new Error("Já existe uma atualização em andamento. Aguarde a conclusão ou cancele a atual.");
   }
 
   const id = randomUUID();
-  const list = Array.isArray(targets) && targets.length ? targets : ["ncm", "municipios_ibge", "fontes_oficiais"];
+  const list = Array.isArray(targets) && targets.length ? targets : ["ncm", "ibs_cbs", "municipios_ibge", "fontes_oficiais"];
   const job = {
     id,
     status: "running",
@@ -186,6 +199,25 @@ export function startUpdateRun({ targets = ["ncm", "municipios_ibge", "fontes_of
               priority: "baixa",
               tributo: "NCM",
               dedupeKey: `ncm:${res.snapshot.sha256}`,
+            }, dataDir);
+          }
+        } else if (target === "ibs_cbs" || target === "cst_ibscbs" || target === "cclasstrib") {
+          const res = await runWithRetry(
+            () => syncOfficialRtcFromRfb({ dataDir, fetchImpl, allowLocalFallback: true }),
+            maxRetries,
+            () => job.cancelled,
+          );
+          count = res.snapshot.totalCount;
+          const origem = res.origin === "rfb_online" ? "RFB Online" : "RFB Local (offline)";
+          detail = `${res.snapshot.cstCount} CSTs · ${res.snapshot.cClassTribCount} cClassTribs · ${res.version} (${origem})`;
+          if (cfg.notificationsEnabled && res.diff?.changed) {
+            await createNotification({
+              type: "nova_tabela_disponivel",
+              title: "Tabelas oficiais IBS/CBS atualizadas da Receita Federal",
+              message: `${detail}${res.description ? ` — ${res.description}` : ""}`,
+              priority: "media",
+              tributo: "IBS/CBS",
+              dedupeKey: `ibs_cbs:${res.snapshot.sha256}`,
             }, dataDir);
           }
         } else if (target === "municipios_ibge") {
@@ -277,6 +309,44 @@ export function cancelUpdateRun(id) {
 
 export function startBackgroundScheduler(dataDir = getDataDir()) {
   let lastTriggerDay = "";
+
+  // Verificação automática inicial (não bloqueante) para manter tabelas IBS/CBS atualizadas direto da Receita Federal
+  const bootTimer = setTimeout(async () => {
+    try {
+      const cfg = await loadUpdateConfig(dataDir);
+      if (!cfg.autoUpdateEnabled) return;
+      if (!Array.isArray(cfg.enabledSources) || !cfg.enabledSources.includes("ibs_cbs")) return;
+      const synced = await ensureRtcCatalogFresh({ dataDir, maxAgeMs: 24 * 60 * 60 * 1000 });
+      if (!synced.skipped && synced.ok) {
+        await appendAuditLog(
+          {
+            category: "reforma",
+            action: "sincronizar_rtc_rfb_automatico",
+            message: `Tabelas IBS/CBS sincronizadas automaticamente direto da Receita Federal (${synced.snapshot.cstCount} CSTs, ${synced.snapshot.cClassTribCount} cClassTribs · ${synced.version}).`,
+            meta: { sha256: synced.snapshot.sha256, origin: synced.origin },
+          },
+          dataDir,
+        );
+        if (cfg.notificationsEnabled && synced.diff?.changed) {
+          await createNotification(
+            {
+              type: "nova_tabela_disponivel",
+              title: "Tabelas IBS/CBS sincronizadas direto da Receita Federal",
+              message: `${synced.snapshot.cstCount} CSTs e ${synced.snapshot.cClassTribCount} cClassTribs (${synced.version}).`,
+              priority: "media",
+              tributo: "IBS/CBS",
+              dedupeKey: `ibs_cbs:${synced.snapshot.sha256}`,
+            },
+            dataDir,
+          );
+        }
+      }
+    } catch {
+      // Silencioso na inicialização — preserva última versão local válida
+    }
+  }, 3000);
+  bootTimer.unref();
+
   const timer = setInterval(async () => {
     try {
       const cfg = await loadUpdateConfig(dataDir);
@@ -293,5 +363,8 @@ export function startBackgroundScheduler(dataDir = getDataDir()) {
     }
   }, 60_000);
   timer.unref();
-  return () => clearInterval(timer);
+  return () => {
+    clearTimeout(bootTimer);
+    clearInterval(timer);
+  };
 }

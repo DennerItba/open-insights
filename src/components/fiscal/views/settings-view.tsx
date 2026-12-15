@@ -74,6 +74,11 @@ export function SettingsView({
   const [checkingIdentity, setCheckingIdentity] = useState(false);
   const [backupVerificationInfo, setBackupVerificationInfo] = useState<string | null>(null);
   const [syncingProfile, setSyncingProfile] = useState(false);
+  const [fiscalRegime, setFiscalRegime] = useState("");
+  const [regimeFrom, setRegimeFrom] = useState("");
+  const [regimeTo, setRegimeTo] = useState("");
+  const [savingRegime, setSavingRegime] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"conexao" | "empresa" | "gravacao" | "acesso">("conexao");
   const [cnaeQuery, setCnaeQuery] = useState("");
   const [cnaeSearchTerm, setCnaeSearchTerm] = useState("");
 
@@ -209,9 +214,24 @@ export function SettingsView({
   }
 
   return (
-    <div className="space-y-6">
-      <div className="grid gap-6 xl:grid-cols-3">
-        <Card className="xl:col-span-2">
+    <div className="space-y-5">
+      <div className="flex flex-wrap gap-2 border-b pb-3">
+        <Button size="sm" variant={settingsTab === "conexao" ? "default" : "outline"} onClick={() => setSettingsTab("conexao")}>
+          <Database className="size-4" /> Conexão ANSG
+        </Button>
+        <Button size="sm" variant={settingsTab === "empresa" ? "default" : "outline"} onClick={() => setSettingsTab("empresa")}>
+          <Building2 className="size-4" /> Empresa
+        </Button>
+        <Button size="sm" variant={settingsTab === "gravacao" ? "default" : "outline"} onClick={() => setSettingsTab("gravacao")}>
+          <ShieldCheck className="size-4" /> Gravação e Backup
+        </Button>
+        <Button size="sm" variant={settingsTab === "acesso" ? "default" : "outline"} onClick={() => setSettingsTab("acesso")}>
+          <UserCog className="size-4" /> Usuários e Acesso
+        </Button>
+      </div>
+
+      {settingsTab === "conexao" && (
+        <Card>
           <CardHeader>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -383,7 +403,9 @@ export function SettingsView({
             </div>
           </CardContent>
         </Card>
+      )}
 
+      {settingsTab === "acesso" && (
         <div className="space-y-6">
           <Card>
             <CardHeader>
@@ -423,24 +445,12 @@ export function SettingsView({
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <ShieldCheck className="size-4 text-primary" />
-                Política de Segurança — Produção
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2 text-xs text-muted-foreground">
-              <p>• <strong>Escrita no ANSG:</strong> Controlada por <code>ERP_WRITE_ENABLED=false</code> por padrão.</p>
-              <p>• <strong>Transações:</strong> Leitura em <code>SET TRANSACTION READ ONLY</code> e consultas parametrizadas.</p>
-              <p>• <strong>Rede:</strong> Servidor local restrito a <code>127.0.0.1</code>, sem exposição à internet.</p>
-              <p>• <strong>Privacidade:</strong> Senhas protegidas por Windows DPAPI; nunca exibidas em logs ou diagnósticos.</p>
-            </CardContent>
-          </Card>
+          <MultiplatformSettingsCard />
         </div>
-      </div>
+      )}
 
       {/* Perfil Fiscal da Empresa — CNPJ, CNAE (IBGE 2.3) e Regime Tributário */}
+      {settingsTab === "empresa" && (
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -506,6 +516,41 @@ export function SettingsView({
                   <p className="font-semibold">{companyProfileQuery.data.profile.regimeTributario.descricao}</p>
                   <p className="text-[10px] text-muted-foreground">{companyProfileQuery.data.profile.regimeTributario.origem}</p>
                 </div>
+              </div>
+
+              <div className="space-y-3 rounded-md border p-3">
+                <p className="text-sm font-semibold">Regime de apuração IBS/CBS e vigência</p>
+                <p className="text-xs text-muted-foreground">{companyProfileQuery.data.profile.fiscalContext?.source || "Regime não confirmado"} · CRT {companyProfileQuery.data.profile.crtAnsg}</p>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <label className="text-xs">Classificação confirmada
+                    <select className="mt-1 w-full rounded-md border bg-background p-2" value={fiscalRegime} onChange={e => setFiscalRegime(e.target.value)}>
+                      <option value="">Selecione</option>
+                      {["1","2"].includes(companyProfileQuery.data.profile.crtAnsg) && <>
+                        <option value="simples_nacional">Simples Nacional — DAS</option>
+                        <option value="simples_nacional_regular_ibscbs">Simples Híbrido — IBS/CBS regular</option>
+                      </>}
+                      {companyProfileQuery.data.profile.crtAnsg === "3" && <>
+                        <option value="lucro_real">Lucro Real</option>
+                        <option value="lucro_presumido">Lucro Presumido</option>
+                      </>}
+                      {companyProfileQuery.data.profile.crtAnsg === "4" && <option value="mei">MEI</option>}
+                    </select>
+                  </label>
+                  <label className="text-xs">Vigência inicial<input type="date" className="mt-1 w-full rounded-md border bg-background p-2" value={regimeFrom} onChange={e => setRegimeFrom(e.target.value)} /></label>
+                  <label className="text-xs">Vigência final<input type="date" className="mt-1 w-full rounded-md border bg-background p-2" value={regimeTo} onChange={e => setRegimeTo(e.target.value)} /></label>
+                </div>
+                <Button type="button" disabled={savingRegime || !fiscalRegime || !regimeFrom || !regimeTo} onClick={async () => {
+                  if (!window.confirm("Confirmar regime e período conforme a opção oficial e orientação da contabilidade?")) return;
+                  setSavingRegime(true);
+                  try {
+                    await localApi.confirmCompanyFiscalRegime({ regime: fiscalRegime, validFrom: regimeFrom, validTo: regimeTo });
+                    await queryClient.invalidateQueries({ queryKey: ["local", "company-profile"] });
+                    toast.success("Regime fiscal confirmado.");
+                  } catch (err) { toast.error(err instanceof Error ? err.message : "Erro ao confirmar regime."); }
+                  finally { setSavingRegime(false); }
+                }}>Salvar regime fiscal</Button>
+                {(companyProfileQuery.data.profile.regimeConfirmations || []).map(c => <p key={c.validFrom + c.validTo} className="text-xs">{c.regime} · {c.validFrom} a {c.validTo}</p>)}
+                <p className="text-xs text-muted-foreground">CRT 3 não distingue Lucro Real de Presumido. Para o Simples a partir de 2027, confirme se IBS/CBS permanecem no DAS ou no regime regular.</p>
               </div>
 
               {companyProfileQuery.data.profile.cnaePrincipal && (
@@ -579,8 +624,10 @@ export function SettingsView({
           </div>
         </CardContent>
       </Card>
+      )}
 
       {/* Liberação Controlada de Gravação Fiscal (ANSG) */}
+      {settingsTab === "gravacao" && (
       <Card className="border-primary/30">
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -799,12 +846,16 @@ export function SettingsView({
           </div>
         </CardContent>
       </Card>
+      )}
 
-      {/* Acesso Multiplataforma, QR Code, Túnel HTTPS e Usuários */}
-      <MultiplatformSettingsCard />
-
-      {/* Diagnóstico Automático do Sistema */}
-      <Card>
+      {/* Diagnóstico Técnico (recolhido em Usuários e Acesso) */}
+      {settingsTab === "acesso" && (
+      <details className="rounded-lg border bg-card">
+        <summary className="cursor-pointer px-4 py-3 text-xs font-semibold text-muted-foreground hover:text-foreground">
+          Diagnóstico técnico avançado do sistema
+        </summary>
+        <div className="border-t p-4">
+      <Card className="border-0 shadow-none">
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -880,6 +931,9 @@ export function SettingsView({
           )}
         </CardContent>
       </Card>
+        </div>
+      </details>
+      )}
     </div>
   );
 }

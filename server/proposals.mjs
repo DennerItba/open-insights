@@ -37,6 +37,7 @@ function computeProposalHash(proposal) {
     productId: proposal.productId,
     effectiveDate: proposal.effectiveDate,
     ruleVersion: proposal.ruleVersion,
+    ...(proposal.authorizedGradeScope ? {authorizedGradeScope: proposal.authorizedGradeScope} : {}),
     changes: proposal.changes.map((c) => ({
       field: c.field,
       beforeValue: c.beforeValue,
@@ -145,6 +146,7 @@ export async function createProposal(input, dataDir = getDataDir()) {
       afterValue: c.afterValue ?? "",
     })),
     sharedGroupImpact: Array.isArray(input.sharedGroupImpact) ? input.sharedGroupImpact : [],
+    ...(typeof input.authorizedGradeScope === 'string' && /^[a-f0-9]{64}$/.test(input.authorizedGradeScope) ? {authorizedGradeScope:input.authorizedGradeScope}:{}),
     legalBasis: String(input.legalBasis || "LC 214/2025 · Tabela NCM Oficial Classif").trim(),
     source: String(input.source || "Base oficial local WDTECH Fiscal").trim(),
     ruleVersion: String(input.ruleVersion || "v1.0.0").trim(),

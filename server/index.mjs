@@ -9,6 +9,7 @@ import {
   getAnsgDashboard,
   getAnsgProductDetail,
   getAnsgSelectedCompany,
+  scanAnsgActiveProductsForAudit,
   searchAnsgCest,
   searchAnsgIbsCbs,
   searchAnsgProducts,
@@ -17,6 +18,7 @@ import {
 import { inspectAnsgFiscalCatalog } from "./ansg-catalog.mjs";
 import { inspectAnsgCompatibility } from "./ansg-compatibility.mjs";
 import { createAnsgTransactionalExecutor, getAnsgDatabaseIdentity } from "./ansg-writer.mjs";
+import { generateNereusConfigTrib, getNereusConfigTribJob, listNereusConfigTrib, resolveCompanyRegimePolicy, startNereusConfigTribJob } from "./nereus-config-trib.mjs";
 import {
   ensureConnectorIdentity,
   getPublicConnectorIdentity,
@@ -27,6 +29,8 @@ import {
 } from "./connector-identity.mjs";
 import {
   cancelMassAuditJob,
+  exportMassAuditCsv,
+  exportMassAuditJson,
   getActiveMassAuditJob,
   getMassAuditJobView,
   loadPersistedCompanyAudit,
@@ -34,13 +38,15 @@ import {
 } from "./audit-jobs.mjs";
 import { getCentralTablesSummary, syncIbgeMunicipios } from "./central-catalog.mjs";
 import { CONFAZ_CEST_SEGMENTS, importLocalCestCatalog, loadLocalCestCatalog, matchCestForNcm } from "./cest.mjs";
-import { loadSavedCompanyProfile, searchCnaeCatalog, syncCompanyFiscalProfile } from "./company-profile.mjs";
+import { getCompanyFiscalContext, confirmCompanyFiscalRegime, searchCnaeCatalog, syncCompanyFiscalProfile } from "./company-profile.mjs";
 import { hasProtectedPassword, loadProtectedPassword, saveProtectedPassword } from "./dpapi.mjs";
 import { listBackups } from "./backup.mjs";
 import { runSystemDiagnostics } from "./diagnostics.mjs";
 import { applyApprovedProposal, isErpWriteEnabled, revertExecution } from "./erp-writer.mjs";
 import { cancelImpactJob, getImpactJob, startImpactAnalysisJob } from "./impact-engine.mjs";
 import { analyzeProductWithMit } from "./mit.mjs";
+import { createOfficialRtcClient } from "./official-rtc.mjs";
+import { createAppUpdateChecker, getInAppUpdateStatus, startInAppUpdate } from "./app-updates.mjs";
 import { approveProposal, createProposal, listProposals, rejectProposal } from "./proposals.mjs";
 import {
   auditProductsWithLocalNcm,
@@ -83,7 +89,7 @@ import {
   saveRemoteAccessConfig,
 } from "./remote-access.mjs";
 import { buildReportMeta, generateCsvReport, generateExcelXmlReport, generatePrintableHtmlReport } from "./reports.mjs";
-import { getRtcCatalogStatus, importRtcCatalog, listRtcVersions, loadLocalRtcCatalog } from "./rtc-catalog.mjs";
+import { getRtcCatalogStatus, importRtcCatalog, listRtcVersions, loadLocalRtcCatalog, syncOfficialRtcFromRfb } from "./rtc-catalog.mjs";
 import { simulateReformaTax } from "./simulator.mjs";
 import { getOfficialSourcesStatus } from "./sources.mjs";
 import { appendAuditLog, getDataDir, loadConfig, loadSession, readAuditLogs, saveConfig, saveSession } from "./store.mjs";
@@ -206,10 +212,9 @@ async function getNcmIndex(dataDir) {
   }
 }
 
-async function resolveEffectiveWriteState(dataDir) {
+async function resolveEffectiveWriteState(dataDir, sess) {
   const policy = await loadWritePolicy(dataDir);
   const latestBackup = await findLatestPgBackup(dataDir);
-  const sess = await loadSession(dataDir);
   let liveIdentity = null;
   try {
     const params = await resolveSavedAnsgParams(dataDir);
@@ -258,10 +263,11 @@ async function resolveEffectiveWriteState(dataDir) {
   };
 }
 
-export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir, port = Number(process.env.WDTECH_FISCAL_PORT) || 3170 } = {}) {
+export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir, port = Number(process.env.WDTECH_FISCAL_PORT) || 3170, appUpdateChecker = createAppUpdateChecker() } = {}) {
   const commit = getGitCommit();
   let healthAnsgCache = { checkedAt: 0, connected: false, companyRazaoSocial: "", companyCnpj: "" };
-  const sessionManager = createSessionManager();
+  const sessionManager = createSessionManager({ dataDir });
+  const officialRtc = createOfficialRtcClient();
   const tunnelManager = createTunnelManager({ port, dataDir });
 
   async function resolveRequestSession(req) {
@@ -306,21 +312,24 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
     const authSess = sessionManager.getSessionFromRequest(req);
     const extCheck = await canAllowExternalAccess(dataDir);
+    const bootStatus = await getAuthBootstrapStatus(dataDir);
     const isPublicApi =
       pathname === "/api/auth/me" ||
       pathname === "/api/auth/login" ||
       pathname === "/api/auth/bootstrap" ||
       pathname === "/api/auth/logout" ||
-      pathname === "/api/health";
+      pathname === "/api/health" ||
+      pathname === "/api/app-update" ||
+      pathname === "/api/app-update/status";
 
     // Impedir acesso externo enquanto a senha padrão estiver ativa ou antes do provisionamento do administrador
-    if (!directLocal && pathname.startsWith("/api/") && pathname !== "/api/auth/me" && pathname !== "/api/health" && !extCheck.allowed) {
+    if (!directLocal && pathname.startsWith("/api/") && pathname !== "/api/auth/me" && pathname !== "/api/health" && pathname !== "/api/app-update" && !extCheck.allowed) {
       return sendJson(res, 403, { error: extCheck.reason, externalAccessBlocked: true });
     }
 
     // Exige sessão autenticada individual para qualquer requisição remota (rede local ou túnel HTTPS externo)
-    if (pathname.startsWith("/api/") && !isPublicApi && !authSess && !directLocal) {
-      return sendJson(res, 401, { error: "Autenticação obrigatória. Faça login com seu usuário e senha.", authRequired: true });
+    if (pathname.startsWith("/api/") && !isPublicApi && !authSess && (!directLocal || !bootStatus.needsBootstrap)) {
+      return sendJson(res, bootStatus.hasPendingPasswordChange ? 403 : 401, { error: "Autenticação obrigatória. Faça login com seu usuário e senha.", authRequired: true });
     }
 
     // Se o usuário logado precisa trocar a senha padrão no primeiro acesso, bloqueia demais rotas da API
@@ -330,7 +339,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       pathname !== "/api/auth/me" &&
       pathname !== "/api/auth/change-password" &&
       pathname !== "/api/auth/logout" &&
-      pathname !== "/api/health"
+      pathname !== "/api/health" &&
+      pathname !== "/api/app-update"
     ) {
       return sendJson(res, 403, { error: "Alteração obrigatória da senha padrão pendente no primeiro acesso.", mustChangePassword: true });
     }
@@ -626,6 +636,45 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       // === API ROUTES ===
+      if (pathname === "/api/app-update" && method === "GET") {
+        const currentVersion = await getAppVersion();
+        const force = url.searchParams.get("force") === "1" || url.searchParams.get("force") === "true";
+        const updateStatus = await appUpdateChecker(currentVersion, { force });
+        return sendJson(res, 200, updateStatus);
+      }
+
+      if (pathname === "/api/app-update/status" && method === "GET") {
+        const status = await getInAppUpdateStatus(dataDir);
+        return sendJson(res, 200, status);
+      }
+
+      if (pathname === "/api/app-update/apply" && method === "POST") {
+        if (!authSess || authSess.role !== "administrador") {
+          return sendJson(res, 403, { error: "Apenas usuários com perfil Administrador podem aplicar atualizações do sistema." });
+        }
+        const currentVersion = await getAppVersion();
+        const job = startInAppUpdate({
+          checker: appUpdateChecker,
+          currentVersion,
+          appRoot: projectRoot,
+          dataDir,
+          port: Number(port) || 3170,
+          onCompleted: async ({ currentVersion: fromVer, targetVersion: toVer, sha256 }) => {
+            await appendAuditLog(
+              {
+                category: "sistema",
+                action: "aplicar_atualizacao_app",
+                actor: authSess.operatorName || authSess.username,
+                message: `Atualização in-app iniciada de v${fromVer} para v${toVer} (SHA-256 ${sha256.slice(0, 12)}…).`,
+                meta: { fromVersion: fromVer, toVersion: toVer, sha256 },
+              },
+              dataDir,
+            );
+          },
+        });
+        return sendJson(res, 202, job);
+      }
+
       if (pathname === "/api/health" && method === "GET") {
         const version = await getAppVersion();
         const config = await loadConfig(dataDir);
@@ -686,10 +735,12 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/session" && method === "GET") {
-        return sendJson(res, 200, await loadSession(dataDir));
+        const sess = await resolveRequestSession(req);
+        return sendJson(res, 200, { operatorName: sess.operatorName, role: sess.role, roleLabel: sess.roleLabel, permissions: sess.permissions, ansgWritePolicy: "BLOQUEADO_PADRAO_ERP_WRITE_ENABLED_FALSE" });
       }
 
       if (pathname === "/api/session" && method === "POST") {
+        if (authSess || !bootStatus.needsBootstrap) return sendJson(res, 403, { error: "O perfil é definido pelo usuário autenticado; solicite alterações ao administrador." });
         const body = await readJsonBody(req);
         const next = await saveSession({ operatorName: body.operatorName, role: body.role }, dataDir);
         await appendAuditLog({
@@ -707,6 +758,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/ansg/test" && method === "POST") {
+        if (!(await resolveRequestSession(req)).permissions?.configureConnection) return sendJson(res, 403, { error: "Operação reservada ao administrador." });
         const body = await readJsonBody(req);
         let password = typeof body.password === "string" ? body.password : "";
         if (!password && body.useSavedPassword) {
@@ -737,6 +789,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/config/save" && method === "POST") {
+        if (!(await resolveRequestSession(req)).permissions?.configureConnection) return sendJson(res, 403, { error: "Operação reservada ao administrador." });
         healthAnsgCache = { checkedAt: 0, connected: false, companyRazaoSocial: "", companyCnpj: "" };
         const body = await readJsonBody(req);
         const saved = await saveConfig({
@@ -829,6 +882,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         return sendJson(res, 200, result);
       }
 
+
+
       if (pathname === "/api/fiscal/ncm/hierarchy" && method === "GET") {
         const code = url.searchParams.get("code") || "";
         return sendJson(res, 200, await getNcmHierarchy(code, dataDir));
@@ -881,6 +936,84 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           meta: { sha256: imported.sha256 },
         }, dataDir);
         return sendJson(res, 200, { ok: true, count: imported.count, sha256: imported.sha256, act: imported.act });
+      }
+
+      if (pathname === "/api/rtc/official/status" && method === "GET") {
+        return sendJson(res, 200, await officialRtc.status());
+      }
+      if (pathname === "/api/rtc/official/inspect" && method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          const profile = await getCompanyFiscalContext(await resolveSavedAnsgParams(dataDir), { dataDir, referenceDate: body.referenceDate });
+          const result = await officialRtc.inspect({ ...body, regime: profile.fiscalContext.regime });
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/candidates" && method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          const profile = await getCompanyFiscalContext(await resolveSavedAnsgParams(dataDir), { dataDir, referenceDate: body.referenceDate });
+          const result = await officialRtc.candidates({ ...body, regime: profile.fiscalContext.regime });
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/calculate" && method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          const profile = await getCompanyFiscalContext(await resolveSavedAnsgParams(dataDir), { dataDir, referenceDate: body.referenceDate });
+          const result = await officialRtc.calculate({ ...body, regime: profile.fiscalContext.regime, crt: profile.crtAnsg });
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, 400, { error: err.message }); }
+      }
+
+      if (pathname === "/api/rtc/official/error" && method === "GET") {
+        try {
+          const result = await officialRtc.getError(url.searchParams.get("engine") || "regular", url.searchParams.get("code"));
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/legal-bases" && method === "GET") {
+        try {
+          const result = await officialRtc.getLegalBases({ referenceDate:url.searchParams.get("referenceDate") });
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/reference-rates" && method === "GET") {
+        try {
+          const result = await officialRtc.getReferenceRates({
+            referenceDate:url.searchParams.get("referenceDate"),
+            ufCode:url.searchParams.get("ufCode"),
+            municipalityCode:url.searchParams.get("municipalityCode"),
+          });
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/base-unified" && method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          const result = await officialRtc.calculateUnifiedBase(body.payload, body.kind || "nf-e");
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/xml/types" && method === "GET") {
+        try {
+          const result = await officialRtc.getXmlTypes(url.searchParams.get("action") || "generate");
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/xml/generate" && method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          const result = await officialRtc.generateXml(body);
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
+      }
+      if (pathname === "/api/rtc/official/xml/validate" && method === "POST") {
+        const body = await readJsonBody(req, 6 * 1024 * 1024);
+        try {
+          const result = await officialRtc.validateXml(body);
+          return sendJson(res, 200, result);
+        } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
       }
 
       if (pathname === "/api/mit/analyze" && method === "POST") {
@@ -961,7 +1094,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         let companyProfile = null;
         try {
           const cfg = await loadConfig(dataDir);
-          if (cfg.companyId) companyProfile = await loadSavedCompanyProfile(cfg.companyId, dataDir);
+          if (cfg.companyId) companyProfile = await getCompanyFiscalContext(await resolveSavedAnsgParams(dataDir), { dataDir, referenceDate });
         } catch {
           // optional
         }
@@ -977,6 +1110,12 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           referenceDate,
         });
 
+        let officialRtcResult = null;
+        if (/^\d{8}$/.test(String(product.ncm || "").replace(/\D/g, ""))) {
+          try {
+            officialRtcResult = await officialRtc.inspect({ ncm: String(product.ncm).replace(/\D/g,""), cst: product.cstIbsCbs, cClassTrib: product.cClassTrib, referenceDate, regime: companyProfile?.fiscalContext?.regime });
+          } catch (err) { officialRtcResult = { status: "fonte_indisponivel", reason: err.message }; }
+        }
         await appendAuditLog({
           category: "mit",
           action: "analise_fiscal",
@@ -985,6 +1124,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
         return sendJson(res, 200, {
           ...analysis,
+          officialRtc: officialRtcResult,
           matchedProducts: matchedProducts.map((p) => ({
             id: p.id,
             descricao: p.descricao,
@@ -996,6 +1136,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/audit/jobs" && method === "POST") {
+        const body = await readJsonBody(req);
         const params = await resolveSavedAnsgParams(dataDir);
         const companyId = params.companyId;
         if (!companyId) return sendJson(res, 400, { error: "Selecione uma empresa em Configurações antes de iniciar a auditoria em massa." });
@@ -1009,15 +1150,77 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           // allow mass audit even without NCM loaded, flagging accordingly
         }
         const cestLocalCatalog = await loadLocalCestCatalog(dataDir);
+        const referenceDate = typeof body.referenceDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.referenceDate) ? body.referenceDate : new Date().toISOString().slice(0, 10);
+        let companyRegime = "nao_confirmado";
+        let companyRegimeLabel = null;
+        try {
+          const ctx = await getCompanyFiscalContext(params, { dataDir, referenceDate });
+          const policy = resolveCompanyRegimePolicy({
+            crt: ctx.crtAnsg,
+            cnpj: ctx.cnpj,
+            opcaoPeloSimples: ctx.opcaoPeloSimples ?? null,
+            opcaoPeloMei: ctx.opcaoPeloMei ?? null,
+            savedProfile: ctx,
+            referenceDate,
+          });
+          companyRegime = ctx.fiscalContext?.regime || (policy.regimeId !== "regime_normal_crt3" ? policy.regimeId : "nao_confirmado");
+          companyRegimeLabel = policy.regimeLabel || null;
+        } catch {
+          /* perfil pendente */
+        }
+        let rtcCatalog = null;
+        try { rtcCatalog = (await loadLocalRtcCatalog(dataDir)).catalog; } catch { /* fonte indisponível */ }
         const started = startMassAuditJob({
           companyId,
+          companyRegime,
+          companyRegimeLabel,
+          referenceDate,
+          rtcCatalog,
           ncmCatalog,
           ncmSnapshot,
           cestLocalCatalog,
           dataDir,
-          fetchPage: (page, pageSize) => searchAnsgProducts(params, companyId, { filter: "todos", page, pageSize }, null),
+          scanBatches: ({ onBatch, shouldCancel }) =>
+            scanAnsgActiveProductsForAudit(params, companyId, {
+              batchSize: 1000,
+              onBatch,
+              shouldCancel,
+            }),
         });
         return sendJson(res, 202, started);
+      }
+
+      if (pathname === "/api/audit/export" && method === "GET") {
+        const cfg = await loadConfig(dataDir);
+        if (!cfg.companyId) return sendJson(res, 400, { error: "Nenhuma empresa selecionada." });
+        const jobId = url.searchParams.get("jobId") || "";
+        const source =
+          (jobId ? getActiveMassAuditJob(jobId, cfg.companyId) : null) ||
+          (await loadPersistedCompanyAudit(cfg.companyId, dataDir));
+        if (!source) return sendJson(res, 404, { error: "Nenhuma auditoria encontrada para a empresa atual." });
+        const filter = url.searchParams.get("filter") || "todos";
+        const q = url.searchParams.get("q") || "";
+        const format = (url.searchParams.get("format") || "csv").toLowerCase();
+        const dateTag = new Date().toISOString().slice(0, 10);
+        const safeFilter = filter.replace(/[^a-z0-9_-]/gi, "_");
+        if (format === "json") {
+          const payload = exportMassAuditJson(source, { filter, q });
+          res.writeHead(200, {
+            "content-type": "application/json; charset=utf-8",
+            "content-disposition": `attachment; filename="auditoria-fiscal-emp${cfg.companyId}-${safeFilter}-${dateTag}.json"`,
+            "cache-control": "no-store",
+          });
+          res.end(JSON.stringify(payload, null, 2));
+          return;
+        }
+        const csv = exportMassAuditCsv(source, { filter, q });
+        res.writeHead(200, {
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": `attachment; filename="auditoria-fiscal-emp${cfg.companyId}-${safeFilter}-${dateTag}.csv"`,
+          "cache-control": "no-store",
+        });
+        res.end(csv);
+        return;
       }
 
       if (pathname === "/api/audit/latest" && method === "GET") {
@@ -1110,6 +1313,15 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       if (pathname === "/api/rtc/catalog" && method === "GET") {
         const q = (url.searchParams.get("q") || "").trim().toLowerCase();
         const cst = (url.searchParams.get("cst") || "").trim();
+        const updateCfg = await loadUpdateConfig(dataDir).catch(() => null);
+        const autoSync = updateCfg
+          ? {
+              enabled: Boolean(updateCfg.autoUpdateEnabled && Array.isArray(updateCfg.enabledSources) && updateCfg.enabledSources.includes("ibs_cbs")),
+              dailyTime: updateCfg.dailyTime,
+              nextRunAt: updateCfg.nextRunAt,
+              lastRunAt: updateCfg.lastRunAt,
+            }
+          : null;
         try {
           const { snapshot, catalog } = await loadLocalRtcCatalog(dataDir);
           const classtribs = (catalog.classtribs || []).filter((item) => {
@@ -1117,6 +1329,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
             if (q) {
               return (
                 item.cClassTrib.includes(q) ||
+                item.cst.includes(q) ||
                 item.nome.toLowerCase().includes(q) ||
                 item.descricao.toLowerCase().includes(q) ||
                 item.lc214.toLowerCase().includes(q)
@@ -1127,13 +1340,49 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           return sendJson(res, 200, {
             available: true,
             snapshot,
+            autoSync,
             csts: catalog.csts || [],
-            classtribs: classtribs.slice(0, 120),
+            classtribs: classtribs.slice(0, 500),
             totalClassTribs: classtribs.length,
           });
         } catch {
-          return sendJson(res, 200, { available: false, snapshot: null, csts: [], classtribs: [], totalClassTribs: 0 });
+          return sendJson(res, 200, {
+            available: false,
+            snapshot: null,
+            autoSync,
+            csts: [],
+            classtribs: [],
+            totalClassTribs: 0,
+          });
         }
+      }
+
+      if (pathname === "/api/rtc/sync-official" && method === "POST") {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const referenceDate =
+          typeof body.referenceDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.referenceDate)
+            ? body.referenceDate
+            : new Date().toISOString().slice(0, 10);
+        const synced = await syncOfficialRtcFromRfb({ dataDir, referenceDate, allowLocalFallback: true });
+        await appendAuditLog(
+          {
+            category: "reforma",
+            action: "sincronizar_rtc_rfb",
+            message: `Tabelas IBS/CBS sincronizadas direto da Receita Federal (${synced.snapshot.cstCount} CSTs, ${synced.snapshot.cClassTribCount} cClassTribs · ${synced.version} · ${synced.origin === "rfb_online" ? "RFB Online" : "RFB Local"}).`,
+            meta: { sha256: synced.snapshot.sha256, origin: synced.origin, diff: synced.diff },
+          },
+          dataDir,
+        );
+        return sendJson(res, 200, {
+          ok: true,
+          origin: synced.origin,
+          fallbackUsed: synced.fallbackUsed,
+          version: synced.version,
+          publishedAt: synced.publishedAt,
+          description: synced.description,
+          snapshot: synced.snapshot,
+          diff: synced.diff,
+        });
       }
 
       if (pathname === "/api/rtc/import" && method === "POST") {
@@ -1192,12 +1441,14 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         try { rtcCatalog = (await loadLocalRtcCatalog(dataDir)).catalog; } catch { /* optional */ }
         try { ncmCatalog = (await loadLocalNcm(dataDir)).catalog; } catch { /* optional */ }
         const cestLocalCatalog = await loadLocalCestCatalog(dataDir);
+        let fiscalProfile = null;
+        try { fiscalProfile = await getCompanyFiscalContext(await resolveSavedAnsgParams(dataDir), { dataDir, referenceDate: body.referenceDate }); } catch { /* contexto não confirmado */ }
         const report = evaluateReformaAudit({
           product: body.product || {},
           rtcCatalog,
           ncmCatalog,
           cestLocalCatalog,
-          companyRegime: body.companyRegime || "lucro_real",
+          companyRegime: fiscalProfile?.fiscalContext?.regime || "nao_confirmado",
           documentType: body.documentType || "NFE",
           referenceDate: body.referenceDate || new Date().toISOString().slice(0, 10),
         });
@@ -1261,7 +1512,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
       if (pathname === "/api/central/update/run" && method === "POST") {
         const body = await readJsonBody(req);
-        const targets = Array.isArray(body.targets) && body.targets.length ? body.targets : ["ncm", "municipios_ibge", "fontes_oficiais"];
+        const targets = Array.isArray(body.targets) && body.targets.length ? body.targets : ["ncm", "ibs_cbs", "municipios_ibge", "fontes_oficiais"];
         const started = startUpdateRun({ targets, dataDir });
         return sendJson(res, 202, started);
       }
@@ -1362,7 +1613,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         const cfg = await loadConfig(dataDir);
         const companyId = url.searchParams.get("companyId") || cfg.companyId || "local";
         const status = url.searchParams.get("status") || "todos";
-        const ws = await resolveEffectiveWriteState(dataDir);
+        const ws = await resolveEffectiveWriteState(dataDir, await resolveRequestSession(req));
         return sendJson(res, 200, {
           ...(await listProposals(companyId, { status }, dataDir)),
           erpWriteEnabled: ws.effectiveWriteEnabled,
@@ -1371,15 +1622,167 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         });
       }
 
+      if (pathname === "/api/ansg/grade-impact" && method === "POST") {
+        const body=await readJsonBody(req);
+        const params=await resolveSavedAnsgParams(dataDir);
+        const executor=createAnsgTransactionalExecutor(params);
+        const grade=await executor.inspectGradeContext(params.companyId,body.productId);
+        return sendJson(res,200,grade);
+      }
+
+      if (pathname === "/api/ansg/config-trib" && method === "GET") {
+        const params = await resolveSavedAnsgParams(dataDir);
+        const sess = await resolveRequestSession(req);
+        const ws = await resolveEffectiveWriteState(dataDir, sess);
+        const refDate = url.searchParams.get("referenceDate") || undefined;
+        const data = await listNereusConfigTrib(params, params.companyId, { dataDir, referenceDate: refDate });
+        return sendJson(res, 200, {
+          ...data,
+          erpWriteEnabled: ws.effectiveWriteEnabled,
+          canCurrentUserExecute: ws.canCurrentUserExecute,
+          blockReasons: ws.blockReasons,
+        });
+      }
+
+      if (pathname === "/api/ansg/config-trib/generate" && method === "POST") {
+        const body = await readJsonBody(req);
+        const dryRun = body.dryRun !== false;
+        const sess = await resolveRequestSession(req);
+        const ws = await resolveEffectiveWriteState(dataDir, sess);
+        if (!dryRun) {
+          if (!sess.permissions?.executeUpdate) {
+            return sendJson(res, 403, { error: `Permissão negada: perfil "${sess.roleLabel}" não pode gravar Configurações Tributárias no ANSG.` });
+          }
+          if (!ws.effectiveWriteEnabled || !ws.canCurrentUserExecute) {
+            return sendJson(res, 403, {
+              error: `Gravação bloqueada pela política de segurança: ${ws.blockReasons.join(" ")}`,
+              blockReasons: ws.blockReasons,
+            });
+          }
+        }
+        const params = await resolveSavedAnsgParams(dataDir);
+        const result = await generateNereusConfigTrib(params, {
+          companyId: params.companyId,
+          modo: body.modo || "AMBOS",
+          referenceDate: body.referenceDate || undefined,
+          regimeOverride: body.regimeOverride || null,
+          dryRun,
+          atualizarGrades: body.atualizarGrades === true,
+          validarComRfb: body.validarComRfb !== false,
+          authorizedFingerprint: process.env.ERP_AUTHORIZED_DB_FINGERPRINT || ws.policy?.authorizedFingerprint || "",
+          authorizedClusterId: ws.policy?.authorizedClusterId || "",
+          dataDir,
+        });
+        await appendAuditLog({
+          category: "config_trib",
+          action: dryRun ? "simular_config_trib_nereus" : "gravar_config_trib_nereus",
+          actor: sess.operatorName,
+          message: result.mensagem,
+          meta: {
+            modo: result.modo,
+            configsCriadas: result.configsCriadas,
+            configsReutilizadas: result.configsReutilizadas,
+            detalhesNcmInseridos: result.detalhesNcmInseridos,
+            detalhesProdInseridos: result.detalhesProdInseridos,
+            gradesAtualizadas: result.gradesAtualizadas,
+          },
+        }, dataDir);
+        return sendJson(res, 200, result);
+      }
+
+      if (pathname === "/api/ansg/config-trib/jobs" && method === "POST") {
+        const body = await readJsonBody(req);
+        const dryRun = body.dryRun !== false;
+        const sess = await resolveRequestSession(req);
+        const ws = await resolveEffectiveWriteState(dataDir, sess);
+        if (!dryRun) {
+          if (!sess.permissions?.executeUpdate) {
+            return sendJson(res, 403, { error: `Permissão negada: perfil "${sess.roleLabel}" não pode gravar Configurações Tributárias no ANSG.` });
+          }
+          if (!ws.effectiveWriteEnabled || !ws.canCurrentUserExecute) {
+            return sendJson(res, 403, {
+              error: `Gravação bloqueada pela política de segurança: ${ws.blockReasons.join(" ")}`,
+              blockReasons: ws.blockReasons,
+            });
+          }
+        }
+        const params = await resolveSavedAnsgParams(dataDir);
+        const job = startNereusConfigTribJob(
+          params,
+          {
+            companyId: params.companyId,
+            modo: body.modo || "AMBOS",
+            referenceDate: body.referenceDate || undefined,
+            regimeOverride: body.regimeOverride || null,
+            dryRun,
+            atualizarGrades: body.atualizarGrades === true,
+            validarComRfb: body.validarComRfb !== false,
+            authorizedFingerprint: process.env.ERP_AUTHORIZED_DB_FINGERPRINT || ws.policy?.authorizedFingerprint || "",
+            authorizedClusterId: ws.policy?.authorizedClusterId || "",
+            dataDir,
+          },
+          async (err, result) => {
+            if (err) {
+              await appendAuditLog({
+                level: "error",
+                category: "config_trib",
+                action: dryRun ? "simular_config_trib_nereus" : "gravar_config_trib_nereus",
+                status: "erro",
+                actor: sess.operatorName,
+                message: err instanceof Error ? err.message : "Erro ao processar Configuração Tributária Nereus.",
+              }, dataDir);
+            } else if (result) {
+              await appendAuditLog({
+                category: "config_trib",
+                action: dryRun ? "simular_config_trib_nereus" : "gravar_config_trib_nereus",
+                actor: sess.operatorName,
+                message: result.mensagem,
+                meta: {
+                  modo: result.modo,
+                  configsCriadas: result.configsCriadas,
+                  configsReutilizadas: result.configsReutilizadas,
+                  detalhesNcmInseridos: result.detalhesNcmInseridos,
+                  detalhesProdInseridos: result.detalhesProdInseridos,
+                  gradesAtualizadas: result.gradesAtualizadas,
+                },
+              }, dataDir);
+            }
+          },
+        );
+        return sendJson(res, 202, job);
+      }
+
+      const cfgTribJobMatch = pathname.match(/^\/api\/ansg\/config-trib\/jobs\/([a-f0-9-]+)$/);
+      if (cfgTribJobMatch && method === "GET") {
+        const job = getNereusConfigTribJob(cfgTribJobMatch[1]);
+        if (!job) return sendJson(res, 404, { error: "Tarefa de atualização Nereus não encontrada." });
+        return sendJson(res, 200, job);
+      }
+
       if (pathname === "/api/proposals" && method === "POST") {
         const body = await readJsonBody(req);
         const cfg = await loadConfig(dataDir);
-        const sess = await loadSession(dataDir);
+        const sess = await resolveRequestSession(req);
         if (!sess.permissions?.createProposal) {
           return sendJson(res, 403, { error: `Permissão negada: perfil "${sess.roleLabel}" não pode criar propostas fiscais.` });
         }
-        const companyId = String(body.companyId || cfg.companyId || "local");
-        const created = await createProposal({ ...body, companyId, actor: sess.operatorName }, dataDir);
+        const companyId = String(cfg.companyId || "");
+        if (!companyId || (body.companyId && String(body.companyId)!==companyId)) return sendJson(res,400,{error:"Selecione a empresa correspondente ao ANSG conectado."});
+        let authorizedGradeScope = null;
+        let sharedGroupImpact = [];
+        if (Array.isArray(body.changes) && body.changes.some(c=>["cstIbsCbs","cClassTrib"].includes(c.field))) {
+          const params=await resolveSavedAnsgParams(dataDir);
+          const grade=await createAnsgTransactionalExecutor(params).inspectGradeContext(companyId,body.productId);
+          if (!grade?.activeLines?.length) return sendJson(res,400,{error:"Produto sem grade ativa."});
+          if (grade.sharedCompaniesCount>1 || (grade.sharedProductsCount>1 && !grade.isHomogeneousNcm)) return sendJson(res,409,{error:"Grade com empresas ou NCMs distintos; não altere todos os produtos sem separar as regras no ERP."});
+          if(grade.sharedProductsCount>1){
+            if(body.changes.some(c=>c.field==="ncm" && String(c.beforeValue)!==String(c.afterValue))) return sendJson(res,409,{error:"Para grade compartilhada, atualize o NCM separadamente."});
+            if(body.authorizedGradeScope!==grade.scopeHash) return sendJson(res,409,{error:"Confirme o impacto da grade compartilhada e gere a proposta novamente."});
+            authorizedGradeScope=grade.scopeHash;
+            sharedGroupImpact=[`Grade ${grade.idGradeTrib}: ${grade.sharedProductsCount} produtos`];
+          }
+        }
+        const created = await createProposal({ ...body, companyId, authorizedGradeScope, sharedGroupImpact, actor: sess.operatorName }, dataDir);
         await appendAuditLog({
           category: "propostas",
           action: "criar_proposta",
@@ -1391,8 +1794,9 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
       const propApproveMatch = pathname.match(/^\/api\/proposals\/([a-f0-9-]+)\/approve$/);
       if (propApproveMatch && method === "POST") {
+        if (!(await resolveRequestSession(req)).permissions?.approveProposal) return sendJson(res, 403, { error: "Permissão negada para aprovar proposta." });
         const cfg = await loadConfig(dataDir);
-        const sess = await loadSession(dataDir);
+        const sess = await resolveRequestSession(req);
         const companyId = cfg.companyId || "local";
         const approved = await approveProposal(companyId, propApproveMatch[1], { actor: sess.operatorName, role: sess.role }, dataDir);
         await appendAuditLog({
@@ -1406,9 +1810,10 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
       const propRejectMatch = pathname.match(/^\/api\/proposals\/([a-f0-9-]+)\/reject$/);
       if (propRejectMatch && method === "POST") {
+        if (!(await resolveRequestSession(req)).permissions?.approveProposal) return sendJson(res, 403, { error: "Permissão negada para rejeitar proposta." });
         const body = await readJsonBody(req);
         const cfg = await loadConfig(dataDir);
-        const sess = await loadSession(dataDir);
+        const sess = await resolveRequestSession(req);
         const companyId = cfg.companyId || "local";
         const rejected = await rejectProposal(companyId, propRejectMatch[1], { actor: sess.operatorName, reason: body.reason }, dataDir);
         return sendJson(res, 200, rejected);
@@ -1416,13 +1821,14 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
       const propExecMatch = pathname.match(/^\/api\/proposals\/([a-f0-9-]+)\/(simulate|apply)$/);
       if (propExecMatch && method === "POST") {
+        if (!authSess || !authSess.permissions?.executeUpdate) return sendJson(res, 403, { error: "Operação fiscal exige autenticação e permissão de execução." });
         const [, propId, action] = propExecMatch;
         const dryRun = action === "simulate";
         const cfg = await loadConfig(dataDir);
-        const sess = await loadSession(dataDir);
+        const sess = await resolveRequestSession(req);
         const companyId = cfg.companyId || "local";
 
-        const ws = await resolveEffectiveWriteState(dataDir);
+        const ws = await resolveEffectiveWriteState(dataDir, await resolveRequestSession(req));
         if (!dryRun && !ws.effectiveWriteEnabled) {
           return sendJson(res, 403, {
             error: `Gravação bloqueada pela política de segurança: ${ws.blockReasons.join(" ")}`,
@@ -1441,22 +1847,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
             authorizedClusterId: ws.policy.authorizedClusterId || "",
           });
         } catch {
-          if (!dryRun) {
-            return sendJson(res, 400, { error: "Conecte-se ao ANSG e confirme a identidade da base em Configurações antes de aplicar." });
-          }
-          executor = {
-            async readCurrentProduct(empId) {
-              const list = await listProposals(empId, {}, dataDir);
-              const prop = list.items.find((p) => p.id === propId);
-              if (!prop) return null;
-              const snap = {};
-              for (const c of prop.changes) snap[c.field] = c.beforeValue;
-              return snap;
-            },
-            async applyInTransaction() {
-              throw new Error("Conecte-se ao ANSG e ative a gravação fiscal em 19. Configurações.");
-            },
-          };
+          return sendJson(res, 400, { error: "Conecte-se ao ANSG real antes de simular ou aplicar a proposta. Nenhuma validação fictícia será executada." });
         }
 
         const result = await applyApprovedProposal({
@@ -1479,9 +1870,11 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         return sendJson(res, 200, result);
       }
 
+
+
       if (pathname === "/api/backups" && method === "GET") {
         const cfg = await loadConfig(dataDir);
-        const ws = await resolveEffectiveWriteState(dataDir);
+        const ws = await resolveEffectiveWriteState(dataDir, await resolveRequestSession(req));
         const backups = await listBackups(cfg.companyId || undefined, dataDir);
         return sendJson(res, 200, {
           backups,
@@ -1492,18 +1885,17 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/company/profile" && method === "GET") {
-        const cfg = await loadConfig(dataDir);
-        const companyId = cfg.companyId || "1";
-        let profile = await loadSavedCompanyProfile(companyId, dataDir);
-        if (!profile && cfg.companyId) {
-          try {
-            const params = await resolveSavedAnsgParams(dataDir);
-            profile = await syncCompanyFiscalProfile(params, { dataDir });
-          } catch {
-            // ANSG não conectado ainda
-          }
-        }
+        let profile = null;
+        try { profile = await getCompanyFiscalContext(await resolveSavedAnsgParams(dataDir), { dataDir, referenceDate: url.searchParams.get("referenceDate") || undefined }); } catch { /* conexão ainda não configurada */ }
         return sendJson(res, 200, { available: Boolean(profile), profile });
+      }
+
+      if (pathname === "/api/company/regime" && method === "POST") {
+        if (!authSess || !authSess.permissions?.configureConnection) return sendJson(res, 403, { error: "Confirmação fiscal reservada ao administrador." });
+        const body = await readJsonBody(req);
+        const profile = await confirmCompanyFiscalRegime(await resolveSavedAnsgParams(dataDir), body, { dataDir, actor: authSess.operatorName });
+        await appendAuditLog({ category: "empresa", action: "confirmar_regime_fiscal", actor: authSess.operatorName, message: `Regime ${body.regime} confirmado para ${body.validFrom} a ${body.validTo}.` }, dataDir);
+        return sendJson(res, 200, { ok: true, profile });
       }
 
       if (pathname === "/api/company/profile/sync" && method === "POST") {
@@ -1524,12 +1916,15 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         return sendJson(res, 200, result);
       }
 
+
+
       if (pathname === "/api/write-policy" && method === "GET") {
-        const ws = await resolveEffectiveWriteState(dataDir);
+        const ws = await resolveEffectiveWriteState(dataDir, await resolveRequestSession(req));
         return sendJson(res, 200, ws);
       }
 
       if (pathname === "/api/write-policy/verify-backup" && method === "POST") {
+        if (!authSess || !(await resolveRequestSession(req)).permissions?.configureConnection) return sendJson(res, 403, { error: "Operação reservada ao administrador." });
         const body = await readJsonBody(req);
         const params = await resolveSavedAnsgParams(dataDir);
         const verified = await verifyOrCreatePgBackup(params, { forceNew: Boolean(body.forceNew), dataDir });
@@ -1542,7 +1937,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/write-policy/enable" && method === "POST") {
-        const sess = await loadSession(dataDir);
+        if (!authSess || !(await resolveRequestSession(req)).permissions?.configureConnection) return sendJson(res, 403, { error: "Operação reservada ao administrador." });
+        const sess = await resolveRequestSession(req);
         const params = await resolveSavedAnsgParams(dataDir);
         const identity = await getAnsgDatabaseIdentity(params);
         const updated = await enableWritePolicy({
@@ -1562,7 +1958,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/write-policy/disable" && method === "POST") {
-        const sess = await loadSession(dataDir);
+        if (!authSess || !(await resolveRequestSession(req)).permissions?.configureConnection) return sendJson(res, 403, { error: "Operação reservada ao administrador." });
+        const sess = await resolveRequestSession(req);
         const updated = await disableWritePolicy({ dataDir });
         await appendAuditLog({
           category: "seguranca",
@@ -1593,13 +1990,14 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
 
       const revMatch = pathname.match(/^\/api\/revert\/([a-f0-9-]+)\/(simulate|apply)$/);
       if (revMatch && method === "POST") {
+        if (!authSess || !authSess.permissions?.requestRevert) return sendJson(res, 403, { error: "Operação fiscal exige autenticação e permissão de execução." });
         const [, execId, action] = revMatch;
         const dryRun = action === "simulate";
         const cfg = await loadConfig(dataDir);
-        const sess = await loadSession(dataDir);
+        const sess = await resolveRequestSession(req);
         const companyId = cfg.companyId || "local";
         const params = await resolveSavedAnsgParams(dataDir);
-        const ws = await resolveEffectiveWriteState(dataDir);
+        const ws = await resolveEffectiveWriteState(dataDir, await resolveRequestSession(req));
         if (!dryRun && !ws.effectiveWriteEnabled) {
           return sendJson(res, 403, {
             error: `Reversão bloqueada pela política de segurança: ${ws.blockReasons.join(" ")}`,
@@ -1627,12 +2025,14 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
         return sendJson(res, 200, result);
       }
 
+
+
       if (pathname === "/api/reports/export" && method === "GET") {
         const type = url.searchParams.get("type") || "historico_fontes";
         const format = url.searchParams.get("format") || "csv";
         const [cfg, sess, tables, logs, lib, audit] = await Promise.all([
           loadConfig(dataDir),
-          loadSession(dataDir),
+          resolveRequestSession(req),
           getCentralTablesSummary(dataDir),
           readAuditLogs(200, dataDir),
           searchDigitalLibrary({}, dataDir),

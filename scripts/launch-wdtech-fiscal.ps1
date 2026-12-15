@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $Port = if ($env:WDTECH_FISCAL_PORT) { [int]$env:WDTECH_FISCAL_PORT } else { 3170 }
 $Url = "http://127.0.0.1:$Port"
 $AppRoot = Split-Path -Parent $PSScriptRoot
@@ -27,6 +27,11 @@ function Test-ServerReady {
   }
 }
 
+$rtcLauncher = Join-Path $PSScriptRoot 'start-bundled-rtc.ps1'
+$rtcJava = Join-Path $AppRoot 'rtc-bundle\java\bin\java.exe'
+if ((Test-Path $rtcLauncher) -and (Test-Path $rtcJava)) {
+  Start-Process powershell.exe -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"' + $rtcLauncher + '"')) -WindowStyle Hidden
+}
 if (-not (Test-ServerReady)) {
   $bundledNode = Join-Path $AppRoot 'runtime\node.exe'
   if (Test-Path -LiteralPath $bundledNode -PathType Leaf) {
