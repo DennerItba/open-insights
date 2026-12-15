@@ -9,6 +9,7 @@ import { cancelImpactJob, classifyProductImpact, getImpactJob, startImpactAnalys
 import { extractNormativeMetadata, saveProcessedDocument, searchDigitalLibrary } from "./normative-processor.mjs";
 import { createNotification, listNotifications, markNotificationRead } from "./notifications.mjs";
 import { buildReportMeta, generateCsvReport, generateExcelXmlReport, generatePrintableHtmlReport } from "./reports.mjs";
+import { ensureRtcCatalogFresh, loadLocalRtcCatalog, syncOfficialRtcFromRfb } from "./rtc-catalog.mjs";
 import { cancelUpdateRun, computeNextRunIso, getUpdateRun, loadUpdateConfig, saveUpdateConfig, startUpdateRun } from "./update-engine.mjs";
 
 test("Central Catalog: 35 domínios monitorados e sincronização IBGE com preservação em falha", async () => {
@@ -187,4 +188,92 @@ test("Relatórios Profissionais: geração de CSV (BOM), Excel (.xls XML) e HTML
   const html = generatePrintableHtmlReport(meta, cols, rows);
   assert.ok(html.includes("<!doctype html>"));
   assert.ok(html.includes("Limitações da avaliação"));
+});
+
+test("Tabelas IBS/CBS automáticas direto da Receita Federal: sincronização, diff, fallback e preservação em falha", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "wdtech-rfb-rtc-"));
+  try {
+    let dbVersion = "V0074";
+    const mockFetch = async (url) => {
+      const s = String(url);
+      if (s.includes("/versao")) {
+        return new Response(
+          JSON.stringify({ versaoDb: dbVersion, dataVersaoDb: "2026-11-26", descricaoVersaoDb: "Base oficial teste" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (s.includes("/situacoes-tributarias/cbs-ibs")) {
+        return new Response(
+          JSON.stringify([
+            { codigo: "000", descricao: "Tributação integral" },
+            { codigo: "200", descricao: "Alíquota reduzida" },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (s.includes("/classificacoes-tributarias/cbs-ibs")) {
+        return new Response(
+          JSON.stringify([
+            {
+              codigo: "000001",
+              descricao: "Tributação integral",
+              descricaoTratamentoTributario: "Tributação integral",
+              percentualReducaoIbsUf: 0,
+              percentualReducaoCbs: 0,
+              tipoAliquota: "Padrão",
+              tiposDfeClassificacao: [{ tipo: 55 }, { tipo: 65 }],
+            },
+            {
+              codigo: "200003",
+              descricao: "Cesta Básica Nacional (Anexo I)",
+              descricaoTratamentoTributario: "Alíquota zero",
+              percentualReducaoIbsUf: 100,
+              percentualReducaoCbs: 100,
+              possuiPercentualReducao: true,
+              tipoAliquota: "Padrão",
+              tiposDfeClassificacao: [{ tipo: 55 }, { tipo: 65 }],
+            },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (s.includes("/fundamentacoes-legais")) {
+        return new Response(
+          JSON.stringify([
+            { codigoClassificacaoTributaria: "200003", textoCurto: "Art. 125", texto: "Art. 125. Cesta Básica Nacional." },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const first = await syncOfficialRtcFromRfb({ dataDir: dir, fetchImpl: mockFetch, allowLocalFallback: false });
+    assert.equal(first.ok, true);
+    assert.equal(first.origin, "rfb_online");
+    assert.equal(first.snapshot.cstCount, 2);
+    assert.equal(first.snapshot.cClassTribCount, 2);
+    assert.equal(first.diff.initialSync, true);
+    assert.equal(first.catalog.classtribs[1].lc214, "LC 214/2025 — Art. 125");
+
+    // ensureRtcCatalogFresh não refaz download se já está recente
+    const freshCheck = await ensureRtcCatalogFresh({ dataDir: dir, maxAgeMs: 60_000, fetchImpl: async () => { throw new Error("Não deveria consultar"); } });
+    assert.equal(freshCheck.skipped, true);
+
+    // Nova versão detectada no diff
+    dbVersion = "V0075";
+    const second = await syncOfficialRtcFromRfb({ dataDir: dir, fetchImpl: mockFetch, allowLocalFallback: false });
+    assert.equal(second.diff.changed, true);
+    assert.equal(second.diff.previousVersion, "RFB V0074 (2026-11-26)");
+
+    // Em caso de falha de rede, preserva última versão válida
+    await assert.rejects(
+      syncOfficialRtcFromRfb({ dataDir: dir, fetchImpl: async () => { throw new Error("Offline"); }, allowLocalFallback: false }),
+      /Falha ao consultar tabelas IBS\/CBS/,
+    );
+    const preserved = await loadLocalRtcCatalog(dir);
+    assert.equal(preserved.snapshot.version, "RFB V0075 (2026-11-26)");
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
+  }
 });

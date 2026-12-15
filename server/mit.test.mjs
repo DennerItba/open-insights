@@ -6,7 +6,7 @@ import test from "node:test";
 
 import { testAnsgConnection } from "./ansg.mjs";
 import { formatCnae, formatCnpj, interpretCrt } from "./company-profile.mjs";
-import { cancelMassAuditJob, getActiveMassAuditJob, getMassAuditJobView, loadPersistedCompanyAudit, startMassAuditJob } from "./audit-jobs.mjs";
+import { cancelMassAuditJob, exportMassAuditCsv, getActiveMassAuditJob, getMassAuditJobView, loadPersistedCompanyAudit, startMassAuditJob } from "./audit-jobs.mjs";
 import { importLocalCestCatalog, matchCestForNcm } from "./cest.mjs";
 import { analyzeProductWithMit, classifyGtin } from "./mit.mjs";
 import { diffNcmVersions, getNcmHierarchy, listNcmVersions, syncOfficialNcm } from "./ncm.mjs";
@@ -224,6 +224,99 @@ test("Auditoria em massa: progresso, cancelamento, métricas e isolamento estrit
     });
     const cancelled = cancelMassAuditJob(slow.id);
     assert.equal(cancelled.status, "cancelled");
+
+    // Regressão: quando fetchPage limita pageSize a 100 e chunkSize é 200, deve auditar TODOS os 250 produtos (não parar em 100)
+    const manyProducts = Array.from({ length: 250 }, (_, idx) => ({
+      id: String(idx + 1),
+      descricao: `Produto ${idx + 1}`,
+      ean: "7891000100103",
+      ncm: "01012100",
+      cest: "",
+      cstIbsCbs: idx % 2 === 0 ? "410" : "",
+      cClassTrib: idx % 2 === 0 ? "410031" : "",
+      origemIbsCbs: idx % 2 === 0 ? "config_trib_ncm" : "ausente",
+    }));
+
+    const fullJob = startMassAuditJob({
+      companyId: "20",
+      ncmCatalog: syntheticCatalog,
+      ncmSnapshot: { sha256: "b".repeat(64), checkedAt: new Date().toISOString(), count: 3 },
+      dataDir: dir,
+      chunkSize: 200,
+      fetchPage: async (page, size) => {
+        const capped = Math.min(size, 100);
+        const start = (page - 1) * capped;
+        return {
+          total: manyProducts.length,
+          page,
+          pageSize: capped,
+          items: manyProducts.slice(start, start + capped),
+        };
+      },
+    });
+
+    for (let i = 0; i < 60; i++) {
+      const current = getActiveMassAuditJob(fullJob.id, "20");
+      if (current?.status === "completed") break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+
+    const done20 = getActiveMassAuditJob(fullJob.id, "20");
+    assert.equal(done20.status, "completed");
+    assert.equal(done20.metrics.totalProdutos, 250);
+    assert.equal(done20.metrics.produtosAnalisados, 250);
+    assert.equal(done20.metrics.cobertosIbsCbs, 125);
+    assert.equal(done20.metrics.semIbsCbs, 125);
+    assert.equal(done20.metrics.conformes, 250);
+
+    const csv = exportMassAuditCsv(done20, { filter: "sem_ibscbs" });
+    assert.ok(csv.startsWith("\uFEFFCodigo;Descricao;"));
+    assert.equal(csv.trim().split(/\r?\n/).length, 126); // cabeçalho + 125 linhas
+
+    // Caminho rápido scanBatches: garante varredura completa em múltiplos lotes sem truncar
+    const batchJob = startMassAuditJob({
+      companyId: "21",
+      companyRegime: "simples_nacional",
+      referenceDate: "2026-12-15",
+      ncmCatalog: syntheticCatalog,
+      ncmSnapshot: { sha256: "c".repeat(64), checkedAt: new Date().toISOString(), count: 3 },
+      dataDir: dir,
+      scanBatches: async ({ onBatch, shouldCancel }) => {
+        const total = 1500;
+        for (let offset = 0; offset < total; offset += 500) {
+          if (shouldCancel()) break;
+          const items = Array.from({ length: 500 }, (_, i) => {
+            const n = offset + i + 1;
+            return {
+              id: String(n),
+              descricao: `Item Lote ${n}`,
+              ean: n % 10 === 0 ? "7891000100109" : "7891000100103",
+              ncm: n % 15 === 0 ? "99999999" : "01012100",
+              cest: "",
+              cstIbsCbs: "410",
+              cClassTrib: "410031",
+              origemIbsCbs: "config_trib_ncm",
+            };
+          });
+          await onBatch({ total, items });
+        }
+      },
+    });
+
+    for (let i = 0; i < 60; i++) {
+      const current = getActiveMassAuditJob(batchJob.id, "21");
+      if (current?.status === "completed") break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    const done21 = getActiveMassAuditJob(batchJob.id, "21");
+    assert.equal(done21.status, "completed");
+    assert.equal(done21.metrics.totalProdutos, 1500);
+    assert.equal(done21.metrics.produtosAnalisados, 1500);
+    assert.equal(done21.metrics.cobertosIbsCbs, 1500);
+    assert.equal(done21.metrics.eanInvalido, 150);
+    assert.equal(done21.metrics.ncmNaoLocalizado, 100);
+    assert.equal(done21.context.regimeId, "simples_nacional");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

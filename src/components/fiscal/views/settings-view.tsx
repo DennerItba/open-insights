@@ -78,6 +78,7 @@ export function SettingsView({
   const [regimeFrom, setRegimeFrom] = useState("");
   const [regimeTo, setRegimeTo] = useState("");
   const [savingRegime, setSavingRegime] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"conexao" | "empresa" | "gravacao" | "acesso">("conexao");
   const [cnaeQuery, setCnaeQuery] = useState("");
   const [cnaeSearchTerm, setCnaeSearchTerm] = useState("");
 
@@ -213,9 +214,24 @@ export function SettingsView({
   }
 
   return (
-    <div className="space-y-6">
-      <div className="grid gap-6 xl:grid-cols-3">
-        <Card className="xl:col-span-2">
+    <div className="space-y-5">
+      <div className="flex flex-wrap gap-2 border-b pb-3">
+        <Button size="sm" variant={settingsTab === "conexao" ? "default" : "outline"} onClick={() => setSettingsTab("conexao")}>
+          <Database className="size-4" /> Conexão ANSG
+        </Button>
+        <Button size="sm" variant={settingsTab === "empresa" ? "default" : "outline"} onClick={() => setSettingsTab("empresa")}>
+          <Building2 className="size-4" /> Empresa
+        </Button>
+        <Button size="sm" variant={settingsTab === "gravacao" ? "default" : "outline"} onClick={() => setSettingsTab("gravacao")}>
+          <ShieldCheck className="size-4" /> Gravação e Backup
+        </Button>
+        <Button size="sm" variant={settingsTab === "acesso" ? "default" : "outline"} onClick={() => setSettingsTab("acesso")}>
+          <UserCog className="size-4" /> Usuários e Acesso
+        </Button>
+      </div>
+
+      {settingsTab === "conexao" && (
+        <Card>
           <CardHeader>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -387,7 +403,9 @@ export function SettingsView({
             </div>
           </CardContent>
         </Card>
+      )}
 
+      {settingsTab === "acesso" && (
         <div className="space-y-6">
           <Card>
             <CardHeader>
@@ -427,24 +445,12 @@ export function SettingsView({
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <ShieldCheck className="size-4 text-primary" />
-                Política de Segurança — Produção
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2 text-xs text-muted-foreground">
-              <p>• <strong>Escrita no ANSG:</strong> Controlada por <code>ERP_WRITE_ENABLED=false</code> por padrão.</p>
-              <p>• <strong>Transações:</strong> Leitura em <code>SET TRANSACTION READ ONLY</code> e consultas parametrizadas.</p>
-              <p>• <strong>Rede:</strong> Servidor local restrito a <code>127.0.0.1</code>, sem exposição à internet.</p>
-              <p>• <strong>Privacidade:</strong> Senhas protegidas por Windows DPAPI; nunca exibidas em logs ou diagnósticos.</p>
-            </CardContent>
-          </Card>
+          <MultiplatformSettingsCard />
         </div>
-      </div>
+      )}
 
       {/* Perfil Fiscal da Empresa — CNPJ, CNAE (IBGE 2.3) e Regime Tributário */}
+      {settingsTab === "empresa" && (
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -618,8 +624,10 @@ export function SettingsView({
           </div>
         </CardContent>
       </Card>
+      )}
 
       {/* Liberação Controlada de Gravação Fiscal (ANSG) */}
+      {settingsTab === "gravacao" && (
       <Card className="border-primary/30">
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -838,12 +846,16 @@ export function SettingsView({
           </div>
         </CardContent>
       </Card>
+      )}
 
-      {/* Acesso Multiplataforma, QR Code, Túnel HTTPS e Usuários */}
-      <MultiplatformSettingsCard />
-
-      {/* Diagnóstico Automático do Sistema */}
-      <Card>
+      {/* Diagnóstico Técnico (recolhido em Usuários e Acesso) */}
+      {settingsTab === "acesso" && (
+      <details className="rounded-lg border bg-card">
+        <summary className="cursor-pointer px-4 py-3 text-xs font-semibold text-muted-foreground hover:text-foreground">
+          Diagnóstico técnico avançado do sistema
+        </summary>
+        <div className="border-t p-4">
+      <Card className="border-0 shadow-none">
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -919,6 +931,9 @@ export function SettingsView({
           )}
         </CardContent>
       </Card>
+        </div>
+      </details>
+      )}
     </div>
   );
 }

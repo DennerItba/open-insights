@@ -18,6 +18,7 @@ export function OfficialRtcPanel({ ncm, cst, cClassTrib, referenceDate, initial,
   const [candidateSearch,setCandidateSearch] = useState("");
   const [candidateCst,setCandidateCst] = useState("");
   const [candidates,setCandidates] = useState<Awaited<ReturnType<typeof localApi.getOfficialRtcCandidates>>|null>(null);
+  const [showExtended,setShowExtended] = useState(false);
   async function searchCandidates(){
     setBusy(true); setError(""); setCandidates(null);
     try { setCandidates(await localApi.getOfficialRtcCandidates({ncm,referenceDate,documentType:doc,cst:candidateCst,query:candidateSearch})); }
@@ -124,8 +125,13 @@ export function OfficialRtcPanel({ ncm, cst, cClassTrib, referenceDate, initial,
       <Button disabled={busy||result?.status!=="par_compativel"} onClick={()=>void calculate()}>Calcular pela Receita Federal</Button>
       {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
       {calculation&&<div className="space-y-2 rounded border p-3"><p className="text-sm font-semibold">Resultado: {calculation.status} {calculation.simulatedData?"(simulado)":""}</p><p className="text-xs">{calculation.reason||"Resultado por operação. Não representa autorização automática para alterar a grade."}</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify({itens:calculation.items,total:calculation.total},null,2)}</pre></div>}
+      <div className="pt-1">
+        <Button type="button" size="sm" variant="ghost" onClick={() => setShowExtended((v) => !v)}>
+          {showExtended ? "Ocultar ferramentas avançadas RFB" : "Ferramentas avançadas RFB (Base Unificada · Erros · Alíquotas · XML)"}
+        </Button>
+      </div>
     </CardContent>
   </Card>
-  <OfficialRtcExtendedTools referenceDate={referenceDate} regime={companyRegime} operation={extendedOperation} />
+  {showExtended && <OfficialRtcExtendedTools referenceDate={referenceDate} regime={companyRegime} operation={extendedOperation} />}
   </>;
 }

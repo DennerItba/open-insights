@@ -414,6 +414,203 @@ export async function searchAnsgProducts(connParams, companyId, options = {}, nc
   });
 }
 
+/**
+ * Varredura rápida somente leitura de TODOS os produtos ativos da empresa para auditoria completa.
+ * Usa uma única transação READ ONLY com paginação por chave (id_prod > lastId) e pré-carrega
+ * regras ativas de fs_config_trib (Nereus) e fs_grade_trib_aliq para cobertura IBS/CBS real.
+ */
+export async function scanAnsgActiveProductsForAudit(
+  connParams,
+  companyId,
+  { batchSize = 1000, onBatch, shouldCancel } = {},
+) {
+  const empId = Number(companyId);
+  if (!Number.isInteger(empId) || empId <= 0) {
+    throw new Error("Selecione uma empresa válida nas Configurações.");
+  }
+  const limit = Math.min(Math.max(Number(batchSize) || 1000, 100), 2500);
+
+  return withReadOnlyTx(connParams, async (tx) => {
+    const [countRow] = await tx`
+      SELECT COUNT(*)::int AS total
+      FROM public.eq_prod_com com
+      JOIN public.eq_prod p ON p.id_prod = com.id_prod
+      LEFT JOIN public.tb_tipo_situacao ts ON ts.id_tipo_situacao = com.id_tipo_situacao
+      WHERE com.id_emp = ${empId}
+        AND COALESCE(UPPER(ts.descricao), 'ATIVO') = 'ATIVO'
+    `;
+    const total = Number(countRow?.total || 0);
+    if (total === 0) {
+      if (typeof onBatch === "function") {
+        await onBatch({ total: 0, items: [] });
+      }
+      return { total: 0, scanned: 0 };
+    }
+
+    // Pré-carrega regras ativas de Configuração Tributária (fs_config_trib) da empresa
+    const configByProd = new Map();
+    const configByNcm = new Map();
+    try {
+      const cfgRows = await tx.savepoint(async (sp) => sp`
+        SELECT
+          d.id_prod,
+          d.id_ncm,
+          COALESCE(TRIM(cb.cst), '') AS cst,
+          COALESCE(TRIM(cl.classtrib), '') AS classtrib,
+          COALESCE(ct.descricao, '') AS descricao
+        FROM public.fs_config_trib ct
+        JOIN public.fs_config_trib_emp ce
+          ON ce.id_config_trib = ct.id_config_trib AND ce.id_emp = ${empId}
+        JOIN public.fs_config_trib_det d
+          ON d.id_config_trib = ct.id_config_trib
+        LEFT JOIN public.tb_cst_ibs_cbs cb ON cb.id_cst_ibs_cbs = ct.id_cst_ibs_cbs
+        LEFT JOIN public.tb_classtrib cl ON cl.id_classtrib = ct.id_classtrib
+        WHERE COALESCE(ct.ativo, true) = true
+          AND (d.id_prod IS NOT NULL OR d.id_ncm IS NOT NULL)
+        ORDER BY ct.id_config_trib DESC
+      `);
+      for (const r of cfgRows) {
+        const entry = {
+          cst: String(r.cst || "").trim(),
+          classtrib: String(r.classtrib || "").trim(),
+          descricao: String(r.descricao || "").trim(),
+        };
+        if (!entry.cst && !entry.classtrib) continue;
+        if (r.id_prod !== null && r.id_prod !== undefined) {
+          const k = String(r.id_prod);
+          if (!configByProd.has(k)) configByProd.set(k, entry);
+        }
+        if (r.id_ncm !== null && r.id_ncm !== undefined) {
+          const k = String(r.id_ncm);
+          if (!configByNcm.has(k)) configByNcm.set(k, entry);
+        }
+      }
+    } catch {
+      // Tabelas fs_config_trib podem não existir em versões antigas do Nereus
+    }
+
+    // Pré-carrega alíquotas/códigos IBS/CBS das grades tributárias ativas da empresa
+    const gradeIbsCbs = new Map();
+    try {
+      const gradeRows = await tx.savepoint(async (sp) => sp`
+        SELECT DISTINCT ON (a.id_grade_trib)
+          a.id_grade_trib,
+          COALESCE(TRIM(cb.cst), '') AS cst,
+          COALESCE(TRIM(cl.classtrib), '') AS classtrib
+        FROM public.fs_grade_trib_aliq a
+        JOIN public.tb_cst_ibs_cbs cb ON cb.id_cst_ibs_cbs = a.id_cst_ibs_cbs
+        JOIN public.tb_classtrib cl ON cl.id_classtrib = a.id_classtrib
+        WHERE a.ativo = 'SIM'
+          AND a.id_cst_ibs_cbs IS NOT NULL
+          AND a.id_classtrib IS NOT NULL
+        ORDER BY a.id_grade_trib ASC, a.id_grade_trib_aliq ASC
+      `);
+      for (const g of gradeRows) {
+        gradeIbsCbs.set(String(g.id_grade_trib), {
+          cst: String(g.cst || "").trim(),
+          classtrib: String(g.classtrib || "").trim(),
+        });
+      }
+    } catch {
+      // Ignora se estrutura de grade não tiver colunas IBS/CBS
+    }
+
+    let lastId = null;
+    let scanned = 0;
+
+    for (;;) {
+      if (typeof shouldCancel === "function" && shouldCancel()) break;
+
+      const cursorFilter = lastId === null ? tx`TRUE` : tx`p.id_prod > ${lastId}`;
+      const rows = await tx`
+        SELECT
+          p.id_prod,
+          p.descricao,
+          p.cd_auxiliar,
+          p.id_ncm,
+          COALESCE(e.ean13, '') AS ean13,
+          COALESCE(n.codigo, '') AS ncm_codigo,
+          COALESCE(n.descricao, '') AS ncm_descricao,
+          n.valida AS ncm_valida,
+          COALESCE(c.cd_cest, '') AS cd_cest,
+          COALESCE(c.descricao, '') AS cest_descricao,
+          com.id_grade_trib
+        FROM public.eq_prod_com com
+        JOIN public.eq_prod p ON p.id_prod = com.id_prod
+        LEFT JOIN public.tb_tipo_situacao ts ON ts.id_tipo_situacao = com.id_tipo_situacao
+        LEFT JOIN public.tb_ncm n ON n.id_ncm = p.id_ncm
+        LEFT JOIN public.tb_cest c ON c.id_cest = n.id_cest
+        LEFT JOIN LATERAL (
+          SELECT e1.ean13
+          FROM public.eq_prod_ean e1
+          WHERE e1.id_prod = p.id_prod
+          ORDER BY e1.id_prod_ean ASC
+          LIMIT 1
+        ) e ON TRUE
+        WHERE com.id_emp = ${empId}
+          AND COALESCE(UPPER(ts.descricao), 'ATIVO') = 'ATIVO'
+          AND ${cursorFilter}
+        ORDER BY p.id_prod ASC
+        LIMIT ${limit}
+      `;
+
+      if (rows.length === 0) break;
+
+      const items = rows.map((row) => {
+        const prodKey = String(row.id_prod);
+        const ncmKey = row.id_ncm !== null && row.id_ncm !== undefined ? String(row.id_ncm) : "";
+        const gradeKey = row.id_grade_trib !== null && row.id_grade_trib !== undefined ? String(row.id_grade_trib) : "";
+
+        let cstIbsCbs = "";
+        let cClassTrib = "";
+        let origemIbsCbs = "ausente";
+
+        const byProd = configByProd.get(prodKey);
+        if (byProd) {
+          cstIbsCbs = byProd.cst;
+          cClassTrib = byProd.classtrib;
+          origemIbsCbs = "config_trib_prod";
+        } else if (ncmKey && configByNcm.has(ncmKey)) {
+          const byNcm = configByNcm.get(ncmKey);
+          cstIbsCbs = byNcm.cst;
+          cClassTrib = byNcm.classtrib;
+          origemIbsCbs = "config_trib_ncm";
+        } else if (gradeKey && gradeIbsCbs.has(gradeKey)) {
+          const byGrade = gradeIbsCbs.get(gradeKey);
+          cstIbsCbs = byGrade.cst;
+          cClassTrib = byGrade.classtrib;
+          origemIbsCbs = "grade_trib";
+        }
+
+        return {
+          id: prodKey,
+          descricao: String(row.descricao || "").trim(),
+          cdAuxiliar: String(row.cd_auxiliar || "").trim(),
+          ean: String(row.ean13 || "").trim(),
+          ncm: String(row.ncm_codigo || "").trim(),
+          ncmDescricaoErp: String(row.ncm_descricao || "").trim(),
+          ncmValidaErp: row.ncm_valida !== "NAO",
+          cest: String(row.cd_cest || "").trim(),
+          cestDescricao: String(row.cest_descricao || "").trim(),
+          cstIbsCbs,
+          cClassTrib,
+          origemIbsCbs,
+        };
+      });
+
+      scanned += items.length;
+      lastId = rows[rows.length - 1].id_prod;
+
+      if (typeof onBatch === "function") {
+        await onBatch({ total, items });
+      }
+      if (rows.length < limit) break;
+    }
+
+    return { total, scanned };
+  });
+}
+
 export async function getAnsgProductDetail(connParams, companyId, productId, ncmByCode = null) {
   const empId = Number(companyId);
   const prodId = Number(productId);

@@ -254,3 +254,43 @@ export const MODULE_STATUS_META: Record<ModuleStatus, { label: string; variant: 
   bloqueado: { label: "Protegido", variant: "destructive" },
   nao_implementado: { label: "Em breve", variant: "outline" },
 };
+
+export type PrimaryNavItem = {
+  id: "dashboard" | "produtos" | "atualizacao-massa" | "simulacao-tributaria" | "configuracoes";
+  label: string;
+  icon: LucideIcon;
+  description: string;
+};
+
+export const PRIMARY_NAV_MODULES: readonly PrimaryNavItem[] = [
+  {
+    id: "dashboard",
+    label: "Início",
+    icon: LayoutDashboard,
+    description: "Resumo do cadastro ANSG e atalhos principais.",
+  },
+  {
+    id: "produtos",
+    label: "Produtos",
+    icon: Package,
+    description: "Pesquisa, edição individual, auditoria e relatórios.",
+  },
+  {
+    id: "atualizacao-massa",
+    label: "Atualização Nereus",
+    icon: Layers,
+    description: "Configuração Tributária IBS/CBS, propostas e histórico.",
+  },
+  {
+    id: "simulacao-tributaria",
+    label: "Simulador e Tabelas",
+    icon: Calculator,
+    description: "Simulador IBS/CBS, NCM, CEST e legislação.",
+  },
+  {
+    id: "configuracoes",
+    label: "Configurações",
+    icon: Settings,
+    description: "Conexão ANSG, empresa, gravação e usuários.",
+  },
+] as const;

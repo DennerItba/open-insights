@@ -25,6 +25,10 @@ export type AppUpdateStatus = {
   releaseNotes: string;
   publishedAt: string | null;
   assetSize?: number | null;
+  checkedAt?: string | null;
+  repository?: string;
+  errorReason?: string | null;
+  noStableRelease?: boolean;
   checkFailed?: boolean;
 };
 
@@ -426,17 +430,30 @@ export type MassAuditJobView = {
   status: "running" | "completed" | "cancelled" | "failed";
   startedAt: string;
   finishedAt: string | null;
+  elapsedMs?: number;
   error: string | null;
   progress: number;
+  context?: {
+    regimeId: string | null;
+    regimeLabel: string | null;
+    referenceDate: string;
+  } | null;
   reference: { sha256: string; checkedAt: string; count: number; published: string; act: string } | null;
   metrics: {
     totalProdutos: number;
     produtosAnalisados: number;
+    conformes?: number;
+    revisaoEspecializada?: number;
     semNcm: number;
     ncmFormatoInvalido: number;
     ncmNaoLocalizado: number;
+    ncmInvalidaErp?: number;
     eanInvalido: number;
+    semEan?: number;
     cestPendente: number;
+    cobertosIbsCbs?: number;
+    semIbsCbs?: number;
+    isCandidatos?: number;
     classificacaoInsuficiente: number;
     divergenciasIdentificadas: number;
     aguardandoRevisao: number;
@@ -451,8 +468,12 @@ export type MassAuditJobView = {
     ncm: string;
     ncmOficialDesc: string;
     cest: string;
+    cstIbsCbs?: string;
+    cClassTrib?: string;
+    origemIbsCbs?: string;
     status: string;
     flags: string[];
+    problemas?: string[];
   }>;
 };
 
@@ -713,7 +734,7 @@ export type SystemDiagnostics = {
 
 export const localApi = {
   health: () => requestJson<HealthInfo>("/api/health"),
-  getAppUpdate: () => requestJson<AppUpdateStatus>("/api/app-update"),
+  getAppUpdate: (force = false) => requestJson<AppUpdateStatus>(force ? "/api/app-update?force=1" : "/api/app-update"),
   getSession: () => requestJson<LocalSession>("/api/session"),
   saveSession: (payload: { operatorName: string; role: LocalSession["role"] }) =>
     requestJson<LocalSession>("/api/session", { method: "POST", body: JSON.stringify(payload) }),
@@ -841,7 +862,95 @@ export const localApi = {
     if (params.pageSize) qs.set("pageSize", String(params.pageSize));
     return requestJson<{ available: boolean; job: MassAuditJobView | null }>(`/api/audit/latest?${qs.toString()}`);
   },
+  getMassAuditExportUrl: (params: { jobId?: string; filter?: string; q?: string; format?: "csv" | "json" } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.jobId) qs.set("jobId", params.jobId);
+    if (params.filter) qs.set("filter", params.filter);
+    if (params.q) qs.set("q", params.q);
+    if (params.format) qs.set("format", params.format);
+    const base = getConnectorBaseUrl();
+    const path = `/api/audit/export?${qs.toString()}`;
+    return base ? `${base}${path}` : path;
+  },
   getReformaOverview: () => requestJson<ReformaOverview>("/api/reforma/overview"),
+  getRtcCatalog: (params: { q?: string; cst?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    if (params.cst) qs.set("cst", params.cst);
+    return requestJson<{
+      available: boolean;
+      snapshot: {
+        sha256: string;
+        source: string;
+        sourceOrigin?: string;
+        version: string;
+        versionDescription?: string;
+        publishedAt: string;
+        checkedAt: string;
+        cstCount: number;
+        cClassTribCount: number;
+        totalCount: number;
+      } | null;
+      autoSync: {
+        enabled: boolean;
+        dailyTime: string;
+        nextRunAt: string | null;
+        lastRunAt: string | null;
+      } | null;
+      csts: Array<{
+        cst: string;
+        descricao: string;
+        indGIbsCbs: boolean;
+        indGIbsCbsMono: boolean;
+        indGRed: boolean;
+        indGDif: boolean;
+        indGCredPres: boolean;
+        validFrom: string;
+        validTo: string;
+      }>;
+      classtribs: Array<{
+        cst: string;
+        cClassTrib: string;
+        nome: string;
+        descricao: string;
+        lc214: string;
+        fundamentoTexto?: string | null;
+        tipoAliquota: string;
+        reducaoIbs: number | null;
+        reducaoIbsMun?: number | null;
+        reducaoCbs: number | null;
+        nomenclatura?: string | null;
+        anexo: string | null;
+        indNfe: boolean;
+        indNfce: boolean;
+        updatedAt?: string | null;
+      }>;
+      totalClassTribs: number;
+    }>(`/api/rtc/catalog?${qs.toString()}`);
+  },
+  syncRtcOfficial: (referenceDate?: string) =>
+    requestJson<{
+      ok: boolean;
+      origin: "rfb_online" | "rfb_local_fallback";
+      fallbackUsed: boolean;
+      version: string;
+      publishedAt: string;
+      description: string;
+      snapshot: ReformaOverview["rtcStatus"];
+      diff: {
+        changed: boolean;
+        initialSync: boolean;
+        previousVersion: string | null;
+        addedCsts: number;
+        removedCsts: number;
+        addedClassTribs: number;
+        removedClassTribs: number;
+        updatedClassTribs: number;
+      };
+    }>("/api/rtc/sync-official", {
+      method: "POST",
+      body: JSON.stringify(referenceDate ? { referenceDate } : {}),
+    }),
   syncRtcFromAnsg: () =>
     requestJson<{ ok: boolean; snapshot: ReformaOverview["rtcStatus"] }>("/api/rtc/sync-ansg", { method: "POST" }),
   importRtcJson: (payload: Record<string, unknown>) =>
@@ -902,6 +1011,36 @@ export const localApi = {
       blockReasons?: string[];
     }>(`/api/proposals?status=${encodeURIComponent(status)}`),
   getGradeImpact: (productId: string) => requestJson<{idGradeTrib:string;sharedProductsCount:number;sharedCompaniesCount:number;isHomogeneousNcm:boolean;scopeHash:string;sharedSample:Array<{id_prod:string;descricao:string;ncm:string}>}|null>("/api/ansg/grade-impact",{method:"POST",body:JSON.stringify({productId})}),
+  getNereusConfigTrib: (referenceDate?: string) =>
+    requestJson<NereusConfigTribListResponse>(
+      `/api/ansg/config-trib${referenceDate ? `?referenceDate=${encodeURIComponent(referenceDate)}` : ""}`,
+    ),
+  generateNereusConfigTrib: (payload: {
+    modo: "NCM" | "PRODUTO" | "AMBOS";
+    dryRun: boolean;
+    atualizarGrades?: boolean;
+    validarComRfb?: boolean;
+    referenceDate?: string;
+    regimeOverride?: string | null;
+  }) =>
+    requestJson<NereusConfigTribGenerateResponse>("/api/ansg/config-trib/generate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  startNereusConfigTribJob: (payload: {
+    modo: "NCM" | "PRODUTO" | "AMBOS";
+    dryRun: boolean;
+    atualizarGrades?: boolean;
+    validarComRfb?: boolean;
+    referenceDate?: string;
+    regimeOverride?: string | null;
+  }) =>
+    requestJson<NereusConfigTribJobView>("/api/ansg/config-trib/jobs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getNereusConfigTribJob: (jobId: string) =>
+    requestJson<NereusConfigTribJobView>(`/api/ansg/config-trib/jobs/${encodeURIComponent(jobId)}`),
   createProposal: (payload: Record<string, unknown>) =>
     requestJson<FiscalProposal>("/api/proposals", { method: "POST", body: JSON.stringify(payload) }),
   approveProposal: (id: string) =>
@@ -1167,4 +1306,121 @@ export type PgBackupVerification = {
   mtime: string;
   tocEntries: number;
   restorableVerified: boolean;
+};
+
+export type NereusConfigTribItem = {
+  id: string;
+  descricao: string;
+  ativo: boolean;
+  tributo: string;
+  cst: string;
+  cstDescricao: string;
+  classtrib: string;
+  nomeClassTrib: string;
+  lc214: string;
+  reducaoIbs: number | null;
+  reducaoCbs: number | null;
+  qtdNcm: number;
+  qtdProd: number;
+  qtdTipoDcto: number;
+  qtdDcto: number;
+};
+
+export type NereusRegimePolicy = {
+  regimeId: string;
+  regimeLabel: string;
+  origem: string;
+  confirmed: boolean;
+  referenceDate: string;
+  estrategia: "mei_dispensa" | "simples_2026_dispensa" | "simples_2027_das" | "regime_regular";
+  estrategiaLabel: string;
+  fundamentoLegal: string;
+  explicacao: string;
+  permiteAtualizarGrades: boolean;
+  usaValidacaoNcmRfb: boolean;
+};
+
+export type NereusConfigTribListResponse = {
+  total: number;
+  totalGeral?: number;
+  regimePolicy?: NereusRegimePolicy | null;
+  resumo: {
+    totalAtivos: number;
+    comNcm: number;
+    comEan: number;
+    cobertosConfigTrib: number;
+    gradesLinhasAtivas: number;
+    gradesComIbsCbs: number;
+  };
+  configuracoes: NereusConfigTribItem[];
+  erpWriteEnabled: boolean;
+  canCurrentUserExecute?: boolean;
+  blockReasons?: string[];
+};
+
+export type NereusConfigTribRuleSummary = {
+  idConfigTrib: string | null;
+  cst: string;
+  cstDescricao: string;
+  classtrib: string;
+  nomeClassTrib: string;
+  lc214: string;
+  descricao: string;
+  reducaoIbs: number | null;
+  reducaoCbs: number | null;
+  motivo: string;
+  validadoRfb: boolean;
+  qtdProdutos: number;
+  qtdNcms: number;
+  amostra: Array<{
+    idProd: string;
+    descricao: string;
+    ean: string;
+    ncm: string;
+    cstAtual: string;
+  }>;
+};
+
+export type NereusConfigTribGenerateResponse = {
+  ok: boolean;
+  simulacao: boolean;
+  modo: "NCM" | "PRODUTO" | "AMBOS";
+  referenceDate: string;
+  regimePolicy?: NereusRegimePolicy;
+  rfbValidacaoAtiva: boolean;
+  paresValidadosRfb: number;
+  totalProdutosAtivos: number;
+  perfilEmpresa: {
+    id: string;
+    razao: string;
+    fantasia: string;
+    cnpj: string;
+    crt: number;
+    regime: string;
+    simplesNacional: boolean;
+  };
+  configsCriadas: number;
+  configsReutilizadas: number;
+  configsDesativadas?: number;
+  detalhesProdInseridos: number;
+  detalhesNcmInseridos: number;
+  gradesAtualizadas: number;
+  cenariosGradeAtualizados: number;
+  resumoRegras: NereusConfigTribRuleSummary[];
+  mensagem: string;
+};
+
+export type NereusConfigTribJobView = {
+  jobId: string;
+  status: "running" | "completed" | "failed";
+  dryRun: boolean;
+  modo: "NCM" | "PRODUTO" | "AMBOS";
+  percent: number;
+  stage: string;
+  detail: string;
+  startedAt: string;
+  finishedAt: string | null;
+  elapsedMs: number;
+  result: NereusConfigTribGenerateResponse | null;
+  error: string | null;
 };

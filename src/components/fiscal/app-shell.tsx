@@ -1,40 +1,87 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Bell, ChevronLeft, ChevronRight, Lock, LogOut, Menu, Moon, Sun, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  Lock,
+  LogOut,
+  Menu,
+  Moon,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { LoginScreen } from "@/components/fiscal/login-screen";
-import { FISCAL_MODULES, MODULE_STATUS_META, type ModuleId } from "@/components/fiscal/modules";
+import { FISCAL_MODULES, PRIMARY_NAV_MODULES, type ModuleId, type PrimaryNavItem } from "@/components/fiscal/modules";
 import { useFiscalNavigation } from "@/components/fiscal/navigation-history";
-import { AuditView } from "@/components/fiscal/views/audit-view";
-import { CentralGovView } from "@/components/fiscal/views/central-gov-view";
-import { ConsultaMitView } from "@/components/fiscal/views/consulta-mit-view";
 import { DashboardView } from "@/components/fiscal/views/dashboard-view";
-import { HistoryView } from "@/components/fiscal/views/history-view";
-import { IndividualUpdateView } from "@/components/fiscal/views/individual-update-view";
-import { LegislacaoView } from "@/components/fiscal/views/legislacao-view";
 import { MassUpdateView } from "@/components/fiscal/views/mass-update-view";
-import { NcmTablesView } from "@/components/fiscal/views/ncm-tables-view";
-import { PlaceholderView } from "@/components/fiscal/views/placeholder-view";
-import { ProductsView } from "@/components/fiscal/views/products-view";
-import { ReformaTributariaView } from "@/components/fiscal/views/reforma-tributaria-view";
-import { ReportsView } from "@/components/fiscal/views/reports-view";
+import { ProductsHubView, type ProductsHubTab } from "@/components/fiscal/views/products-hub-view";
 import { SettingsView } from "@/components/fiscal/views/settings-view";
-import { SimulatorView } from "@/components/fiscal/views/simulator-view";
-import { TaxCodesView } from "@/components/fiscal/views/tax-codes-view";
-import { Badge } from "@/components/ui/badge";
+import { SimulatorTablesHubView, type SimulatorHubTab } from "@/components/fiscal/views/simulator-tables-hub-view";
 import { Button } from "@/components/ui/button";
 import { localApi } from "@/services/local-api";
 
 const THEME_KEY = "wdtech.fiscal.theme";
 const MODULE_IDS = FISCAL_MODULES.map((module) => module.id);
-const GROUPS = ["Principal", "Catálogos Fiscais", "Reforma e Normas", "Auditoria e Escrita", "Sistema"] as const;
 const FORM_PROTECTED_MODULES = new Set<ModuleId>([
   "configuracoes",
   "atualizacao-individual",
   "simulacao-tributaria",
   "legislacao",
 ]);
+
+function resolvePrimarySection(id: ModuleId): PrimaryNavItem["id"] {
+  switch (id) {
+    case "dashboard":
+      return "dashboard";
+    case "produtos":
+    case "consulta-fiscal":
+    case "pesquisa-ean":
+    case "atualizacao-individual":
+    case "auditoria-fiscal":
+    case "relatorios":
+      return "produtos";
+    case "atualizacao-massa":
+    case "historico-reversao":
+      return "atualizacao-massa";
+    case "simulacao-tributaria":
+    case "classificacao-ncm":
+    case "cest":
+    case "cst-csosn":
+    case "ibs-cbs":
+    case "cclasstrib":
+    case "reforma-tributaria":
+    case "legislacao":
+    case "tabelas-governamentais":
+      return "simulacao-tributaria";
+    case "configuracoes":
+      return "configuracoes";
+  }
+}
+
+function resolveProductsTab(id: ModuleId): ProductsHubTab {
+  if (id === "atualizacao-individual" || id === "consulta-fiscal") return "individual";
+  if (id === "auditoria-fiscal") return "auditoria";
+  if (id === "relatorios") return "relatorios";
+  return "catalogo";
+}
+
+function resolveSimulatorTab(id: ModuleId): SimulatorHubTab {
+  if (id === "classificacao-ncm") return "ncm";
+  if (id === "ibs-cbs" || id === "cclasstrib" || id === "cst-csosn") return "ibscbs";
+  if (id === "cest") return "cest";
+  if (id === "reforma-tributaria") return "reforma";
+  if (id === "legislacao" || id === "tabelas-governamentais") return "legislacao";
+  return "simulador";
+}
 
 export function FiscalManagerApp() {
   const queryClient = useQueryClient();
@@ -54,14 +101,10 @@ export function FiscalManagerApp() {
 
   const confirmLeaveIfNeeded = useCallback(() => {
     if (hasOngoingOperation()) {
-      return window.confirm(
-        "Há uma operação fiscal em andamento nesta tela. Deseja realmente sair antes da conclusão?",
-      );
+      return window.confirm("Há uma operação fiscal em andamento nesta tela. Deseja realmente sair antes da conclusão?");
     }
     if (hasUnsavedChanges) {
-      return window.confirm(
-        "Existem alterações ainda não salvas neste formulário. Deseja sair desta tela e descartar as alterações?",
-      );
+      return window.confirm("Existem alterações ainda não salvas neste formulário. Deseja sair desta tela e descartar as alterações?");
     }
     return true;
   }, [hasOngoingOperation, hasUnsavedChanges]);
@@ -97,6 +140,7 @@ export function FiscalManagerApp() {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [hasUnsavedChanges, hasOngoingOperation]);
+
   const [dark, setDark] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(THEME_KEY) === "dark";
@@ -109,40 +153,96 @@ export function FiscalManagerApp() {
     queryKey: ["local", "auth-me"],
     queryFn: async () => {
       const result = await localApi.getAuthMe();
-      if (!result || typeof result.authenticated !== "boolean" || typeof result.requireAuth !== "boolean" ||
-          typeof result.isRemoteRequest !== "boolean" || typeof result.viaTunnel !== "boolean") {
+      if (
+        !result ||
+        typeof result.authenticated !== "boolean" ||
+        typeof result.requireAuth !== "boolean" ||
+        typeof result.isRemoteRequest !== "boolean" ||
+        typeof result.viaTunnel !== "boolean"
+      ) {
         throw new Error("O servidor não retornou uma resposta de autenticação válida.");
       }
       return result;
     },
   });
+
   const appUpdateQuery = useQuery({
     queryKey: ["local", "app-update"],
-    queryFn: localApi.getAppUpdate,
+    queryFn: () => localApi.getAppUpdate(false),
     staleTime: 15 * 60 * 1000,
     refetchInterval: 6 * 60 * 60 * 1000,
     refetchOnWindowFocus: true,
     retry: false,
   });
+
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  const handleCheckUpdates = useCallback(async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const fresh = await localApi.getAppUpdate(true);
+      queryClient.setQueryData(["local", "app-update"], fresh);
+      if (fresh.updateAvailable && fresh.latestVersion && fresh.downloadUrl) {
+        setDismissedUpdateVersion(null);
+        toast.info(`Nova versão disponível: v${fresh.latestVersion}`, {
+          description: `Versão instalada: v${fresh.currentVersion}. Clique para baixar o instalador.`,
+          duration: 20000,
+          action: {
+            label: "Baixar atualização",
+            onClick: () => window.open(fresh.downloadUrl!, "_blank", "noopener,noreferrer"),
+          },
+        });
+      } else if (fresh.checkFailed) {
+        toast.warning("Não foi possível verificar atualizações agora", {
+          description: fresh.errorReason || "Verifique sua conexão com a internet e tente novamente.",
+        });
+      } else if (fresh.noStableRelease) {
+        toast.info(`Você está na versão v${fresh.currentVersion}`, {
+          description: "Nenhuma nova release estável foi publicada ainda no GitHub.",
+        });
+      } else {
+        toast.success(`Aplicativo atualizado (v${fresh.currentVersion})`, {
+          description: fresh.latestVersion
+            ? `Última versão publicada no GitHub: v${fresh.latestVersion}.`
+            : "Nenhuma atualização pendente.",
+        });
+      }
+    } catch (err) {
+      toast.error("Erro ao verificar atualizações", {
+        description: err instanceof Error ? err.message : "Falha na consulta ao servidor local.",
+      });
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [checkingUpdate, queryClient]);
+
   const [portalUrl, setPortalUrl] = useState("");
   const isHostedPortal = window.location.hostname.endsWith(".vercel.app");
   const authUnavailable = authMeQuery.isError || !authMeQuery.data;
   const validPortalUrl = (() => {
     try {
       const u = new URL(portalUrl.trim());
-      return u.protocol === "https:" && /^[a-z0-9-]+\.trycloudflare\.com$/.test(u.hostname) &&
-        !u.username && !u.password && !u.port && u.pathname === "/" && !u.search && !u.hash ? u.origin : "";
-    } catch { return ""; }
+      return u.protocol === "https:" &&
+        /^[a-z0-9-]+\.trycloudflare\.com$/.test(u.hostname) &&
+        !u.username &&
+        !u.password &&
+        !u.port &&
+        u.pathname === "/" &&
+        !u.search &&
+        !u.hash
+        ? u.origin
+        : "";
+    } catch {
+      return "";
+    }
   })();
+
   const needsBootstrap = Boolean(authMeQuery.data?.needsBootstrap);
   const mustChangePassword = Boolean(authMeQuery.data?.authenticated && authMeQuery.data?.user?.mustChangePassword);
   const isAuthBlocked = needsBootstrap || mustChangePassword || Boolean(authMeQuery.data?.requireAuth && !authMeQuery.data?.authenticated);
   const healthQuery = useQuery({ queryKey: ["local", "health"], queryFn: localApi.health, enabled: !isAuthBlocked && !authUnavailable });
-  const notifsQuery = useQuery({
-    queryKey: ["local", "notifications"],
-    queryFn: () => localApi.getNotifications(true),
-    enabled: !isAuthBlocked && !authUnavailable,
-  });
 
   useEffect(() => {
     const update = appUpdateQuery.data;
@@ -172,58 +272,38 @@ export function FiscalManagerApp() {
     }
   }, [dark]);
 
-  // Em nova instalação sem banco/empresa configurados, abre automaticamente a tela universal de Configurações
   useEffect(() => {
     if (!isAuthBlocked && !authUnavailable && healthQuery.data && !healthQuery.data.configured && activeId === "dashboard") {
       setActiveId("configuracoes");
     }
-  }, [isAuthBlocked, healthQuery.data, activeId]);
+  }, [isAuthBlocked, authUnavailable, healthQuery.data, activeId, setActiveId]);
 
-  const activeModule = FISCAL_MODULES.find((m) => m.id === activeId) ?? FISCAL_MODULES[0]!;
-  const statusMeta = MODULE_STATUS_META[activeModule.status];
+  const activePrimaryId = resolvePrimarySection(activeId);
+  const activePrimary = PRIMARY_NAV_MODULES.find((m) => m.id === activePrimaryId) ?? PRIMARY_NAV_MODULES[0]!;
 
   function renderContent() {
-    switch (activeId) {
+    switch (activePrimaryId) {
       case "dashboard":
         return <DashboardView onNavigate={setActiveId} />;
-      case "consulta-fiscal":
-        return <ConsultaMitView onOpenSettings={() => setActiveId("configuracoes")} />;
       case "produtos":
-        return <ProductsView mode="produtos" onOpenSettings={() => setActiveId("configuracoes")} />;
-      case "pesquisa-ean":
-        return <ProductsView mode="ean" onOpenSettings={() => setActiveId("configuracoes")} />;
-      case "classificacao-ncm":
-        return <NcmTablesView showGovMatrix={false} />;
-      case "tabelas-governamentais":
-        return <CentralGovView />;
-      case "relatorios":
-        return <ReportsView />;
-      case "cest":
-        return <TaxCodesView kind="cest" onOpenSettings={() => setActiveId("configuracoes")} />;
-      case "cst-csosn":
-        return <TaxCodesView kind="cst-csosn" onOpenSettings={() => setActiveId("configuracoes")} />;
-      case "ibs-cbs":
-        return <TaxCodesView kind="ibs-cbs" onOpenSettings={() => setActiveId("configuracoes")} />;
-      case "cclasstrib":
-        return <TaxCodesView kind="cclasstrib" onOpenSettings={() => setActiveId("configuracoes")} />;
-      case "reforma-tributaria":
-        return <ReformaTributariaView onOpenSettings={() => setActiveId("configuracoes")} />;
-      case "legislacao":
-        return <LegislacaoView />;
-      case "simulacao-tributaria":
-        return <SimulatorView />;
-      case "auditoria-fiscal":
-        return <AuditView onOpenSettings={() => setActiveId("configuracoes")} />;
-      case "atualizacao-individual":
-        return <IndividualUpdateView onNavigate={setActiveId} />;
+        return (
+          <ProductsHubView
+            initialTab={resolveProductsTab(activeId)}
+            onNavigate={setActiveId}
+            onOpenSettings={() => setActiveId("configuracoes")}
+          />
+        );
       case "atualizacao-massa":
-        return <MassUpdateView />;
-      case "historico-reversao":
-        return <HistoryView />;
+        return <MassUpdateView initialTab={activeId === "historico-reversao" ? "historico" : "nereus"} />;
+      case "simulacao-tributaria":
+        return (
+          <SimulatorTablesHubView
+            initialTab={resolveSimulatorTab(activeId)}
+            onOpenSettings={() => setActiveId("configuracoes")}
+          />
+        );
       case "configuracoes":
         return <SettingsView onSaved={() => setActiveId("dashboard")} onNavigate={setActiveId} />;
-      default:
-        return <PlaceholderView module={activeModule} />;
     }
   }
 
@@ -234,20 +314,38 @@ export function FiscalManagerApp() {
           <img src="/branding/wdtech-logo-v2.png" alt="Logo WDTECH" className="mx-auto size-20 object-contain" />
           <h1 className="text-center text-xl font-bold">WDTECH Fiscal Manager</h1>
           <p role="status" className="text-sm text-muted-foreground">
-            {authMeQuery.isPending ? "Verificando a conexão segura..." : "Servidor fiscal indisponível. Nenhuma sessão foi autenticada."}
+            {authMeQuery.isPending ? "Verificando a conexão segura..." : "Servidor fiscal indisponível."}
           </p>
           {!authMeQuery.isPending && (
             <>
               {isHostedPortal && (
                 <div className="space-y-3">
-                  <p className="text-sm">Informe o endereço HTTPS do túnel gerado em 19. Configurações na instalação WDTECH da sua empresa. O login será realizado diretamente nesse servidor, não neste portal.</p>
-                  <label htmlFor="portal-url" className="block text-sm font-medium">Endereço do conector da empresa</label>
-                  <input id="portal-url" type="url" value={portalUrl} onChange={(event) => setPortalUrl(event.target.value)} placeholder="https://...trycloudflare.com" className="w-full rounded-md border bg-background p-2 text-sm" />
-                  <Button className="w-full" disabled={!validPortalUrl} onClick={() => { if (validPortalUrl) window.location.assign(validPortalUrl); }}>Abrir servidor da empresa</Button>
-                  <p className="text-xs text-muted-foreground">Use somente o endereço fornecido pelo responsável pela instalação da sua empresa.</p>
+                  <p className="text-sm">Informe o endereço HTTPS do conector da sua empresa.</p>
+                  <label htmlFor="portal-url" className="block text-sm font-medium">
+                    Endereço do conector
+                  </label>
+                  <input
+                    id="portal-url"
+                    type="url"
+                    value={portalUrl}
+                    onChange={(event) => setPortalUrl(event.target.value)}
+                    placeholder="https://...trycloudflare.com"
+                    className="w-full rounded-md border bg-background p-2 text-sm"
+                  />
+                  <Button
+                    className="w-full"
+                    disabled={!validPortalUrl}
+                    onClick={() => {
+                      if (validPortalUrl) window.location.assign(validPortalUrl);
+                    }}
+                  >
+                    Abrir servidor da empresa
+                  </Button>
                 </div>
               )}
-              <Button variant="outline" className="w-full" onClick={() => void authMeQuery.refetch()}>Tentar novamente</Button>
+              <Button variant="outline" className="w-full" onClick={() => void authMeQuery.refetch()}>
+                Tentar novamente
+              </Button>
             </>
           )}
         </section>
@@ -256,18 +354,21 @@ export function FiscalManagerApp() {
   }
 
   if (isAuthBlocked) {
-    const screenMode = needsBootstrap ? "bootstrap" : mustChangePassword ? "change_password" : "login";
     return (
       <LoginScreen
-        mode={screenMode}
-        usernameHint={authMeQuery.data?.user?.username || "admin"}
-        onSuccess={() => void queryClient.invalidateQueries()}
+        mode={needsBootstrap ? "bootstrap" : mustChangePassword ? "change_password" : "login"}
+        {...(authMeQuery.data?.user?.username ? { usernameHint: authMeQuery.data.user.username } : {})}
+        onSuccess={() => {
+          void queryClient.invalidateQueries({ queryKey: ["local"] });
+        }}
       />
     );
   }
 
+  const writeActive = Boolean(healthQuery.data?.ansgWriteEnabled);
+
   return (
-    <div lang="pt-BR" className="flex min-h-screen bg-background text-foreground">
+    <div className="flex min-h-screen bg-background text-foreground">
       {mobileMenuOpen && (
         <div
           className="fixed inset-0 z-30 bg-black/50 lg:hidden"
@@ -276,23 +377,23 @@ export function FiscalManagerApp() {
         />
       )}
 
-      {/* Sidebar corporativa azul-marinho recolhível (responsiva para mobile/tablet/desktop) */}
+      {/* Barra lateral super enxuta — 5 telas essenciais */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 flex h-screen shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-all duration-200 lg:sticky lg:top-0 lg:translate-x-0 ${
-          mobileMenuOpen ? "translate-x-0 w-72" : "-translate-x-full lg:translate-x-0"
-        } ${collapsed ? "lg:w-[72px]" : "lg:w-72"}`}
+          mobileMenuOpen ? "w-64 translate-x-0" : "-translate-x-full lg:translate-x-0"
+        } ${collapsed ? "lg:w-[72px]" : "lg:w-64"}`}
       >
         <div className="flex items-center justify-between border-b border-sidebar-border px-3 py-4">
           <div className="flex min-w-0 items-center gap-2.5">
             <img
               src="/branding/wdtech-logo-v2.png"
               alt="Logo WDTECH"
-              className="size-10 shrink-0 rounded-full object-contain"
+              className="size-9 shrink-0 rounded-full object-contain"
             />
             {!collapsed && (
               <div className="min-w-0">
-                <p className="truncate font-display text-sm font-bold tracking-tight text-white">WDTECH Fiscal Manager</p>
-                <p className="truncate text-[11px] text-sidebar-foreground/75">Inteligência Tributária Nacional</p>
+                <p className="truncate font-display text-sm font-bold tracking-tight text-white">WDTECH Fiscal</p>
+                <p className="truncate text-[11px] text-sidebar-foreground/70">Gestão Tributária</p>
               </div>
             )}
           </div>
@@ -301,7 +402,6 @@ export function FiscalManagerApp() {
             onClick={() => setCollapsed((v) => !v)}
             className="hidden rounded-md p-1.5 text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground lg:inline-flex"
             aria-label={collapsed ? "Expandir menu lateral" : "Recolher menu lateral"}
-            title={collapsed ? "Expandir menu" : "Recolher menu"}
           >
             {collapsed ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
           </button>
@@ -315,64 +415,68 @@ export function FiscalManagerApp() {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-4 overflow-y-auto px-2 py-3" aria-label="Menu principal">
-          {GROUPS.map((group) => {
-            const items = FISCAL_MODULES.filter((m) => m.group === group);
+        <nav className="flex-1 space-y-1.5 overflow-y-auto px-2.5 py-4" aria-label="Menu principal">
+          {PRIMARY_NAV_MODULES.map((mod) => {
+            const Icon = mod.icon;
+            const isActive = mod.id === activePrimaryId;
             return (
-              <div key={group} className="space-y-1">
-                {!collapsed && (
-                  <p className="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-sidebar-foreground/50">
-                    {group}
-                  </p>
-                )}
-                {items.map((mod) => {
-                  const Icon = mod.icon;
-                  const isActive = mod.id === activeId;
-                  return (
-                    <button
-                      key={mod.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveId(mod.id);
-                        setMobileMenuOpen(false);
-                      }}
-                      title={`${mod.order}. ${mod.label} (${MODULE_STATUS_META[mod.status].label})`}
-                      className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-xs font-medium transition-colors ${
-                        isActive
-                          ? "bg-sidebar-primary text-sidebar-primary-foreground shadow-xs"
-                          : "text-sidebar-foreground/85 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                      }`}
-                    >
-                      <Icon className="size-4 shrink-0" />
-                      {!collapsed && (
-                        <>
-                          <span className="min-w-0 flex-1 truncate">
-                            {mod.order}. {mod.label}
-                          </span>
-                          {mod.status === "bloqueado" && <Lock className="size-3 shrink-0 opacity-75" />}
-                          {mod.status === "nao_implementado" && (
-                            <span className="shrink-0 rounded bg-sidebar-accent px-1.5 py-0.5 text-[9px] text-sidebar-foreground/70">
-                              E2
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+              <button
+                key={mod.id}
+                type="button"
+                onClick={() => {
+                  setActiveId(mod.id);
+                  setMobileMenuOpen(false);
+                }}
+                title={mod.label}
+                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                  isActive
+                    ? "bg-sidebar-primary text-sidebar-primary-foreground shadow-xs"
+                    : "text-sidebar-foreground/85 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                }`}
+              >
+                <Icon className="size-4 shrink-0" />
+                {!collapsed && <span className="min-w-0 flex-1 truncate">{mod.label}</span>}
+              </button>
             );
           })}
         </nav>
 
-        <div className="border-t border-sidebar-border px-3 py-3 text-[11px] text-sidebar-foreground/65">
-          {!collapsed ? (
-            <div className="space-y-0.5">
-              <p className="font-medium text-sidebar-foreground/90">A tecnologia em suas mãos.</p>
-              <p className="font-mono text-[10px]">v{healthQuery.data?.version || "1.0.0"}</p>
-            </div>
-          ) : (
-            <p className="text-center font-mono text-[10px]">v{healthQuery.data?.version || "1.0"}</p>
+        <div className="space-y-2 border-t border-sidebar-border px-2.5 py-3 text-[11px] text-sidebar-foreground/75">
+          {appUpdateQuery.data?.updateAvailable && appUpdateQuery.data.latestVersion && appUpdateQuery.data.downloadUrl && (
+            <button
+              type="button"
+              onClick={() => {
+                setDismissedUpdateVersion(null);
+                window.open(appUpdateQuery.data!.downloadUrl!, "_blank", "noopener,noreferrer");
+              }}
+              title={`Baixar nova versão v${appUpdateQuery.data.latestVersion}`}
+              className={`flex w-full items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-2 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-500 ${
+                collapsed ? "px-1" : ""
+              }`}
+            >
+              <Download className="size-3.5 shrink-0" />
+              {!collapsed && <span className="truncate">Nova v{appUpdateQuery.data.latestVersion}</span>}
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={checkingUpdate}
+            onClick={() => void handleCheckUpdates()}
+            title="Verificar se existe uma nova versão no GitHub"
+            className={`flex w-full items-center gap-1.5 rounded-md border border-sidebar-border/80 bg-sidebar-accent/40 px-2 py-1.5 text-[11px] font-medium text-sidebar-foreground/90 transition-colors hover:bg-sidebar-accent disabled:opacity-60 ${
+              collapsed ? "justify-center px-1" : "justify-between"
+            }`}
+          >
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <RefreshCw className={`size-3 shrink-0 ${checkingUpdate ? "animate-spin" : ""}`} />
+              {!collapsed && <span className="truncate">{checkingUpdate ? "Verificando..." : "Verificar atualizações"}</span>}
+            </span>
+            {!collapsed && (
+              <span className="shrink-0 font-mono text-[10px] opacity-75">v{healthQuery.data?.version || "1.0.1"}</span>
+            )}
+          </button>
+          {collapsed && (
+            <p className="text-center font-mono text-[10px] opacity-70">v{healthQuery.data?.version || "1.0"}</p>
           )}
         </div>
       </aside>
@@ -391,81 +495,57 @@ export function FiscalManagerApp() {
             >
               <Menu className="size-4" />
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-9 shrink-0 gap-1.5 px-2.5"
-              disabled={!canGoBack}
-              onClick={() => {
-                setMobileMenuOpen(false);
-                goBack();
-              }}
-              aria-label="Voltar à tela anterior"
-              title={canGoBack ? "Voltar à tela anterior" : "Nenhuma tela anterior no aplicativo"}
-            >
-              <ArrowLeft className="size-4" />
-              <span>Voltar</span>
-            </Button>
+            {canGoBack && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9 shrink-0 gap-1.5 px-2.5"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  goBack();
+                }}
+                aria-label="Voltar à tela anterior"
+              >
+                <ArrowLeft className="size-4" />
+                <span>Voltar</span>
+              </Button>
+            )}
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="truncate font-display text-base font-bold tracking-tight sm:text-lg">
-                  {activeModule.order}. {activeModule.label}
-                </h1>
-                <Badge variant={statusMeta.variant} className="hidden sm:inline-flex">{statusMeta.label}</Badge>
-              </div>
-              <p className="hidden truncate text-xs text-muted-foreground sm:block">{activeModule.description}</p>
+              <h1 className="truncate font-display text-base font-bold tracking-tight sm:text-lg">{activePrimary.label}</h1>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setActiveId("configuracoes")}
-              className="inline-flex items-center gap-3 rounded-lg border bg-background px-3.5 py-1.5 text-left transition-colors hover:bg-accent"
-              title="Gerenciar conexão da empresa em Configurações"
+              className="inline-flex items-center gap-2.5 rounded-lg border bg-background px-3 py-1.5 text-left transition-colors hover:bg-accent"
+              title="Abrir Configurações"
             >
               {healthQuery.data?.connected ? (
                 <>
-                  <div className="min-w-0 leading-tight">
-                    <p className="max-w-[260px] truncate text-xs font-semibold text-foreground">
-                      {healthQuery.data.companyRazaoSocial || healthQuery.data.companyName}
-                    </p>
-                    {healthQuery.data.companyCnpj && (
-                      <p className="font-mono text-[11px] text-muted-foreground">
-                        CNPJ {healthQuery.data.companyCnpj}
-                      </p>
-                    )}
-                  </div>
-                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                    <span className="size-1.5 rounded-full bg-emerald-500" />
-                    Empresa conectada
+                  <span className="max-w-[220px] truncate text-xs font-semibold text-foreground">
+                    {healthQuery.data.companyRazaoSocial || healthQuery.data.companyName}
+                  </span>
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                      writeActive
+                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                        : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {writeActive ? <ShieldCheck className="size-3" /> : <Lock className="size-3" />}
+                    {writeActive ? "Escrita ativa" : "Somente leitura"}
                   </span>
                 </>
               ) : (
                 <span className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
                   <span className="size-2 rounded-full bg-muted-foreground/50" />
-                  Empresa desconectada
+                  Desconectado
                 </span>
               )}
             </button>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              className="relative"
-              onClick={() => setActiveId("tabelas-governamentais")}
-              aria-label="Central de notificações fiscais"
-              title="Central de notificações fiscais"
-            >
-              <Bell className="size-4" />
-              {(notifsQuery.data?.unreadCount ?? 0) > 0 && (
-                <span className="absolute -right-1 -top-1 flex size-4 items-center justify-center rounded-full bg-destructive text-[10px] font-bold text-white">
-                  {Math.min(9, notifsQuery.data?.unreadCount ?? 0)}
-                </span>
-              )}
-            </Button>
 
             <Button
               type="button"
@@ -496,6 +576,70 @@ export function FiscalManagerApp() {
             )}
           </div>
         </header>
+
+        {appUpdateQuery.data?.updateAvailable &&
+          appUpdateQuery.data.latestVersion &&
+          appUpdateQuery.data.downloadUrl &&
+          dismissedUpdateVersion !== appUpdateQuery.data.latestVersion && (
+            <div
+              role="status"
+              className="border-b border-emerald-500/30 bg-emerald-600/10 px-4 py-2.5 text-xs text-foreground sm:px-6"
+            >
+              <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Sparkles className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <p className="min-w-0">
+                    <strong className="font-semibold text-emerald-800 dark:text-emerald-300">
+                      Nova versão disponível: v{appUpdateQuery.data.latestVersion}
+                    </strong>{" "}
+                    <span className="text-muted-foreground">
+                      (instalada: v{appUpdateQuery.data.currentVersion}
+                      {appUpdateQuery.data.assetSize
+                        ? ` · ${(appUpdateQuery.data.assetSize / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`
+                        : ""}
+                      )
+                    </span>
+                    {appUpdateQuery.data.releaseNotes && (
+                      <span className="ml-2 hidden text-muted-foreground md:inline">
+                        — {appUpdateQuery.data.releaseNotes.split(/\r?\n/).find((l) => l.trim())?.slice(0, 110)}
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-7 gap-1.5 bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700"
+                    onClick={() => window.open(appUpdateQuery.data!.downloadUrl!, "_blank", "noopener,noreferrer")}
+                  >
+                    <Download className="size-3.5" />
+                    Baixar atualização
+                  </Button>
+                  {appUpdateQuery.data.releaseUrl && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 gap-1 px-2 text-xs"
+                      onClick={() => window.open(appUpdateQuery.data!.releaseUrl, "_blank", "noopener,noreferrer")}
+                    >
+                      Notas <ExternalLink className="size-3" />
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setDismissedUpdateVersion(appUpdateQuery.data!.latestVersion)}
+                    className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    aria-label="Ocultar aviso de atualização"
+                    title="Ocultar aviso (permanece disponível no rodapé do menu)"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
         <main
           ref={mainRef}

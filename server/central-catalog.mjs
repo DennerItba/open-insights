@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getNcmStatus, syncOfficialNcm } from "./ncm.mjs";
-import { getRtcCatalogStatus } from "./rtc-catalog.mjs";
+import { getRtcCatalogStatus, RFB_RTC_ONLINE_BASE } from "./rtc-catalog.mjs";
 import { loadLocalCestCatalog } from "./cest.mjs";
 import { getDataDir } from "./store.mjs";
 
@@ -11,8 +11,8 @@ export const IBGE_MUNICIPIOS_URL = "https://servicodados.ibge.gov.br/api/v1/loca
 export const MONITORED_TABLES = [
   { id: "ncm", nome: "NCM (Nomenclatura Comum do Mercosul)", fonte: "Portal Único Siscomex / Classif (RFB)", url: "https://portalunico.siscomex.gov.br/classif/api/publico/nomenclatura/download/json", tipo: "conector_automatico", tributo: "NCM/IPI/IBS/CBS", frequenciaPadrao: "diaria" },
   { id: "municipios_ibge", nome: "Tabela de Municípios (IBGE — cMun)", fonte: "IBGE — API Oficial de Localidades", url: IBGE_MUNICIPIOS_URL, tipo: "conector_automatico", tributo: "IBS Municipal / ISS", frequenciaPadrao: "semanal" },
-  { id: "cst_ibscbs", nome: "CST IBS/CBS", fonte: "Portal Nacional NF-e / ANSG", url: "https://www.nfe.fazenda.gov.br/", tipo: "hibrido_ansg_importacao", tributo: "IBS/CBS", frequenciaPadrao: "diaria" },
-  { id: "cclasstrib", nome: "cClassTrib (Classificação Tributária)", fonte: "Portal Nacional NF-e / ANSG", url: "https://www.nfe.fazenda.gov.br/", tipo: "hibrido_ansg_importacao", tributo: "IBS/CBS", frequenciaPadrao: "diaria" },
+  { id: "cst_ibscbs", nome: "CST IBS/CBS", fonte: "Receita Federal do Brasil — Dados Abertos RTC", url: `${RFB_RTC_ONLINE_BASE}/situacoes-tributarias/cbs-ibs`, tipo: "conector_automatico", tributo: "IBS/CBS", frequenciaPadrao: "diaria" },
+  { id: "cclasstrib", nome: "cClassTrib (Classificação Tributária)", fonte: "Receita Federal do Brasil — Dados Abertos RTC", url: `${RFB_RTC_ONLINE_BASE}/classificacoes-tributarias/cbs-ibs`, tipo: "conector_automatico", tributo: "IBS/CBS", frequenciaPadrao: "diaria" },
   { id: "cest", nome: "CEST (Convênio ICMS 142/2018)", fonte: "CONFAZ / ANSG", url: "https://www.confaz.fazenda.gov.br/legislacao/convenios/2018/CV142_18", tipo: "hibrido_ansg_importacao", tributo: "ICMS-ST", frequenciaPadrao: "semanal" },
   { id: "nesh", nome: "NESH (Notas Explicativas do Sistema Harmonizado)", fonte: "Receita Federal do Brasil", url: "https://www.gov.br/receitafederal/pt-br/assuntos/aduana-e-comercio-exterior/classificacao-fiscal-de-mercadorias", tipo: "importacao_assistida", tributo: "NCM", frequenciaPadrao: "mensal" },
   { id: "cfop", nome: "CFOP (Código Fiscal de Operações e Prestações)", fonte: "CONFAZ / Ajuste SINIEF", url: "https://www.confaz.fazenda.gov.br/", tipo: "importacao_assistida", tributo: "ICMS/IBS/CBS", frequenciaPadrao: "mensal" },
@@ -144,25 +144,25 @@ export async function getCentralTablesSummary(dataDir = getDataDir()) {
     if (t.id === "cst_ibscbs") {
       return {
         ...t,
-        versaoAtual: rtc.available ? rtc.version : "Pendente (ANSG / Importação)",
+        versaoAtual: rtc.available ? rtc.version : "Aguardando sincronização RFB",
         ultimaConsulta: rtc.checkedAt || null,
         ultimaAtualizacao: rtc.checkedAt || null,
         quantidadeRegistros: rtc.cstCount || 0,
         sha256: rtc.sha256 || null,
-        situacao: rtc.available ? "atualizada" : "importacao_assistida",
-        operacional: rtc.available,
+        situacao: rtc.available ? "atualizada" : "pendente",
+        operacional: true,
       };
     }
     if (t.id === "cclasstrib") {
       return {
         ...t,
-        versaoAtual: rtc.available ? rtc.version : "Pendente (ANSG / Importação)",
+        versaoAtual: rtc.available ? rtc.version : "Aguardando sincronização RFB",
         ultimaConsulta: rtc.checkedAt || null,
         ultimaAtualizacao: rtc.checkedAt || null,
         quantidadeRegistros: rtc.cClassTribCount || 0,
         sha256: rtc.sha256 || null,
-        situacao: rtc.available ? "atualizada" : "importacao_assistida",
-        operacional: rtc.available,
+        situacao: rtc.available ? "atualizada" : "pendente",
+        operacional: true,
       };
     }
     if (t.id === "cest") {

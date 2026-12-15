@@ -191,6 +191,20 @@ test("atualizador detecta versão superior publicada no GitHub e reutiliza o cac
   const sameVersion = await checker("1.2.0");
   assert.equal(sameVersion.updateAvailable, false);
   assert.equal(calls, 1);
+
+  const forced = await checker("1.0.0", { force: true });
+  assert.equal(forced.updateAvailable, true);
+  assert.equal(calls, 2);
+});
+
+test("atualizador trata 404 (sem release estável ainda) sem erro de conexão", async () => {
+  const checker = createAppUpdateChecker({
+    fetchImpl: async () => ({ ok: false, status: 404, json: async () => ({ message: "Not Found" }) }),
+  });
+  const result = await checker("1.0.1");
+  assert.equal(result.updateAvailable, false);
+  assert.equal(result.noStableRelease, true);
+  assert.equal(result.checkFailed, false);
 });
 
 test("atualizador não anuncia release sem instalador EXE correspondente", async () => {

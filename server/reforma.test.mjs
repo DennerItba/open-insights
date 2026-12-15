@@ -216,3 +216,55 @@ test("Regime fiscal por CRT, CNPJ e vigência: não presumir opção híbrida ou
   assert.equal(unknown.regime.id, "nao_confirmado");
   assert.ok(unknown.issues.some(i => i.campo === "Regime tributário"));
 });
+
+test("Motor Nereus por Regime Tributário: MEI, Simples DAS 2026/2027+, Simples Híbrido e Lucro Real/Presumido", async () => {
+  const { resolveCompanyRegimePolicy, resolveRuleForProduct } = await import("./nereus-config-trib.mjs");
+  const mapaCst = new Map([
+    ["000", { id_cst_ibs_cbs: "1", cst: "000", descricao: "Tributação integral" }],
+    ["200", { id_cst_ibs_cbs: "4", cst: "200", descricao: "Alíquota reduzida" }],
+    ["410", { id_cst_ibs_cbs: "9", cst: "410", descricao: "Imunidade e não incidência" }],
+  ]);
+  const mapaCt = new Map([
+    ["000001", { id_classtrib: "1", cst: "000", classtrib: "000001", nome_classtrib: "Tributação integral", lc_214_25: "LC 214/2025", p_red_ibs: 0, p_red_cbs: 0 }],
+    ["200003", { id_classtrib: "14", cst: "200", classtrib: "200003", nome_classtrib: "Cesta Básica Nacional", lc_214_25: "ART. 125", p_red_ibs: 100, p_red_cbs: 100 }],
+    ["410029", { id_classtrib: "94", cst: "410", classtrib: "410029", nome_classtrib: "Não incidência", lc_214_25: "LC 214/2025", p_red_ibs: 100, p_red_cbs: 100 }],
+    ["410031", { id_classtrib: "95", cst: "410", classtrib: "410031", nome_classtrib: "Período anterior à incidência", lc_214_25: "LC 214/2025", p_red_ibs: 100, p_red_cbs: 100 }],
+  ]);
+
+  // 1. MEI (CRT 4): dispensa SIMEI e bloqueio de grades
+  const mei = resolveCompanyRegimePolicy({ crt: "4", cnpj: "13434511000163", referenceDate: "2026-12-15" });
+  assert.equal(mei.estrategia, "mei_dispensa");
+  assert.equal(mei.permiteAtualizarGrades, false);
+  const meiRule = resolveRuleForProduct({ ncm: "10063021", cstAtual: "102", regimePolicy: mei, mapaCst, mapaCt });
+  assert.equal(meiRule.cst, "410");
+  assert.equal(meiRule.classtrib, "410029");
+
+  // 2. Simples Nacional (CRT 0 Nereus) em 2026: dispensa ano-teste (410/410031), sem grades
+  const sn2026 = resolveCompanyRegimePolicy({ crt: "0", opcaoPeloSimples: true, cnpj: "13434511000163", referenceDate: "2026-12-15" });
+  assert.equal(sn2026.regimeId, "simples_nacional");
+  assert.equal(sn2026.estrategia, "simples_2026_dispensa");
+  assert.equal(sn2026.permiteAtualizarGrades, false);
+  const sn2026Rule = resolveRuleForProduct({ ncm: "39232190", cstAtual: "102", regimePolicy: sn2026, mapaCst, mapaCt });
+  assert.equal(sn2026Rule.cst, "410");
+  assert.equal(sn2026Rule.classtrib, "410031");
+
+  // 3. Simples Nacional (DAS) em 2027+: segregação por NCM (ex.: arroz 10063021 -> 200/200003), sem destacar fora do DAS
+  const sn2027 = resolveCompanyRegimePolicy({ crt: "0", opcaoPeloSimples: true, cnpj: "13434511000163", referenceDate: "2027-01-15" });
+  assert.equal(sn2027.estrategia, "simples_2027_das");
+  assert.equal(sn2027.permiteAtualizarGrades, false);
+  const sn2027Cesta = resolveRuleForProduct({ ncm: "10063021", cstAtual: "102", regimePolicy: sn2027, mapaCst, mapaCt });
+  assert.equal(sn2027Cesta.cst, "200");
+  assert.equal(sn2027Cesta.classtrib, "200003");
+
+  // 4. Simples Híbrido (Opção Regular IBS/CBS) e Lucro Real: permite grades e aplica regras integrais + anexos
+  const hibrido = resolveCompanyRegimePolicy({ crt: "1", cnpj: "13434511000163", referenceDate: "2027-01-15", regimeOverride: "simples_nacional_regular_ibscbs" });
+  assert.equal(hibrido.estrategia, "regime_regular");
+  assert.equal(hibrido.permiteAtualizarGrades, true);
+
+  const real = resolveCompanyRegimePolicy({ crt: "3", cnpj: "13434511000163", referenceDate: "2026-12-15", regimeOverride: "lucro_real" });
+  assert.equal(real.estrategia, "regime_regular");
+  assert.equal(real.permiteAtualizarGrades, true);
+  const realIntegral = resolveRuleForProduct({ ncm: "39232190", cstAtual: "00", regimePolicy: real, mapaCst, mapaCt });
+  assert.equal(realIntegral.cst, "000");
+  assert.equal(realIntegral.classtrib, "000001");
+});

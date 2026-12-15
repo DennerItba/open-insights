@@ -51,11 +51,11 @@ export function interpretCrt(crt, opcaoSimples, opcaoMei) {
       origem: "Receita Federal (CNPJ)",
     };
   }
-  if (c === "1" || (!c && opcaoSimples === true)) {
+  if (c === "1" || c === "0" || (!c && opcaoSimples === true)) {
     return {
       codigo: "SIMPLES_NACIONAL",
-      descricao: "Simples Nacional (CRT 1)",
-      origem: c === "1" ? "ANSG (CRT 1)" : "Receita Federal (Optante Simples Nacional)",
+      descricao: c === "0" ? "Simples Nacional (CRT 0 — Nereus)" : "Simples Nacional (CRT 1)",
+      origem: c === "1" ? "ANSG (CRT 1)" : c === "0" ? (opcaoSimples === true ? "ANSG (CRT 0) · Confirmado RFB" : "ANSG (CRT 0 — Nereus)") : "Receita Federal (Optante Simples Nacional)",
     };
   }
   if (c === "2") {

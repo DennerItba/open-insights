@@ -40,6 +40,11 @@ export function createAppUpdateChecker({
         },
         signal: AbortSignal.timeout(8000),
       });
+      if (response.status === 404) {
+        const err = new Error("Nenhuma versão estável publicada ainda no GitHub.");
+        err.code = "NO_STABLE_RELEASE";
+        throw err;
+      }
       if (!response.ok) throw new Error(`GitHub Releases respondeu HTTP ${response.status}.`);
       const release = await response.json();
       if (release?.draft || release?.prerelease) throw new Error("A versão publicada não é uma release estável.");
@@ -52,14 +57,16 @@ export function createAppUpdateChecker({
         ? release.assets.find((item) => item?.name === expectedAssetName && typeof item.browser_download_url === "string")
         : null;
       const downloadUrl = asset?.browser_download_url || null;
-      const validDownloadUrl = downloadUrl && downloadUrl.startsWith(
-        `https://github.com/${OWNER}/${REPOSITORY}/releases/download/`,
-      ) ? downloadUrl : null;
+      const validDownloadUrl =
+        downloadUrl && downloadUrl.startsWith(`https://github.com/${OWNER}/${REPOSITORY}/releases/download/`)
+          ? downloadUrl
+          : null;
 
-      const releaseUrl = typeof release.html_url === "string" &&
+      const releaseUrl =
+        typeof release.html_url === "string" &&
         release.html_url.startsWith(`https://github.com/${OWNER}/${REPOSITORY}/releases/tag/`)
-        ? release.html_url
-        : RELEASES_PAGE;
+          ? release.html_url
+          : RELEASES_PAGE;
 
       return {
         latestVersion: version.text,
@@ -81,8 +88,11 @@ export function createAppUpdateChecker({
     }
   }
 
-  return async function checkForAppUpdate(currentVersion) {
+  return async function checkForAppUpdate(currentVersion, { force = false } = {}) {
     const current = normalizeVersion(currentVersion);
+    const checkedAt = new Date(now()).toISOString();
+    const repository = `${OWNER}/${REPOSITORY}`;
+
     if (!current) {
       return {
         currentVersion: String(currentVersion || "desconhecida"),
@@ -92,14 +102,18 @@ export function createAppUpdateChecker({
         releaseUrl: RELEASES_PAGE,
         releaseNotes: "",
         publishedAt: null,
+        checkedAt,
+        repository,
+        errorReason: "Versão local inválida.",
         checkFailed: true,
       };
     }
 
     let release;
     try {
-      release = cachedRelease && now() < cacheExpiresAt ? cachedRelease : await fetchLatestRelease();
-    } catch {
+      release = !force && cachedRelease && now() < cacheExpiresAt ? cachedRelease : await fetchLatestRelease();
+    } catch (error) {
+      const isNoRelease = error && typeof error === "object" && "code" in error && error.code === "NO_STABLE_RELEASE";
       return {
         currentVersion: current.text,
         latestVersion: null,
@@ -108,18 +122,23 @@ export function createAppUpdateChecker({
         releaseUrl: RELEASES_PAGE,
         releaseNotes: "",
         publishedAt: null,
-        checkFailed: true,
+        checkedAt,
+        repository,
+        errorReason: error instanceof Error ? error.message : "Não foi possível consultar o GitHub.",
+        noStableRelease: Boolean(isNoRelease),
+        checkFailed: !isNoRelease,
       };
     }
 
-    const updateAvailable = Boolean(
-      release.downloadUrl && compareVersions(release.latestVersion, current.text) > 0,
-    );
+    const updateAvailable = Boolean(release.downloadUrl && compareVersions(release.latestVersion, current.text) > 0);
     return {
       currentVersion: current.text,
       ...release,
       updateAvailable,
       message: updateAvailable ? "Existe uma atualização disponível" : null,
+      checkedAt,
+      repository,
+      errorReason: null,
       checkFailed: false,
     };
   };
