@@ -39,10 +39,8 @@ Source: "..\scripts\*"; DestDir: "{app}\scripts"; Flags: ignoreversion recursesu
 Source: "..\WDTECH-Fiscal-Manager.vbs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\node_modules\postgres\*"; DestDir: "{app}\node_modules\postgres"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\runtime\node.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion
-
-Source: "..\rtc-bundle\*"; DestDir: "{app}\rtc-bundle"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\rtc-bundle\*"; DestDir: "{app}\rtc-bundle"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
+Source: "..\runtime\*"; DestDir: "{app}\runtime"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs
 
 
 [Icons]
