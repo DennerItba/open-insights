@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, writeFileSync } from "node:fs";
 import { access, mkdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { getDataDir } from "./store.mjs";
@@ -258,38 +258,42 @@ async function defaultExtractZip(zipPath, destDir) {
 
 function defaultSpawnApplier({ appRoot, stagingDir, rollbackDir, targetVersion, serverPid, port, resultFile }) {
   const scriptPath = join(appRoot, "scripts", "apply-app-update.ps1");
-  const child = spawn(
+  const updatesDir = join(resultFile, "..");
+  const vbsPath = join(updatesDir, "launch-apply-update.vbs");
+  const logFile = join(updatesDir, "apply-update.log");
+  const psArgs = [
     "powershell.exe",
-    [
-      "-NoProfile",
-      "-NonInteractive",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-WindowStyle",
-      "Hidden",
-      "-File",
-      scriptPath,
-      "-AppRoot",
-      appRoot,
-      "-StagingDir",
-      stagingDir,
-      "-RollbackDir",
-      rollbackDir,
-      "-TargetVersion",
-      targetVersion,
-      "-ServerPid",
-      String(serverPid),
-      "-Port",
-      String(port),
-      "-ResultFile",
-      resultFile,
-    ],
-    {
-      detached: true,
-      windowsHide: true,
-      stdio: "ignore",
-    },
-  );
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-WindowStyle",
+    "Hidden",
+    "-File",
+    `"${scriptPath}"`,
+    "-AppRoot",
+    `"${appRoot}"`,
+    "-StagingDir",
+    `"${stagingDir}"`,
+    "-RollbackDir",
+    `"${rollbackDir}"`,
+    "-TargetVersion",
+    `"${targetVersion}"`,
+    "-ServerPid",
+    String(serverPid),
+    "-Port",
+    String(port),
+    "-ResultFile",
+    `"${resultFile}"`,
+    "-LogFile",
+    `"${logFile}"`,
+  ].join(" ");
+
+  // No Windows, WScript.Shell.Run(..., 0, False) lança o PowerShell de forma independente e oculta,
+  // evitando o bug do DETACHED_PROCESS no PowerShell 5.1 que impede a execução do script.
+  const vbsBody = `CreateObject("WScript.Shell").Run "${psArgs.replace(/"/g, '""')}", 0, False\r\n`;
+  writeFileSync(vbsPath, vbsBody, "utf8");
+  const child = spawn("wscript.exe", [vbsPath], { windowsHide: true, stdio: "ignore" });
   child.unref();
 }
 
