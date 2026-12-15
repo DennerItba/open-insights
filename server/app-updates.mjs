@@ -289,9 +289,25 @@ function defaultSpawnApplier({ appRoot, stagingDir, rollbackDir, targetVersion, 
     `"${logFile}"`,
   ].join(" ");
 
-  // No Windows, WScript.Shell.Run(..., 0, False) lança o PowerShell de forma independente e oculta,
-  // evitando o bug do DETACHED_PROCESS no PowerShell 5.1 que impede a execução do script.
-  const vbsBody = `CreateObject("WScript.Shell").Run "${psArgs.replace(/"/g, '""')}", 0, False\r\n`;
+  // No Windows, usa WMI Win32_Process.Create para escapar de qualquer Job Object pai
+  // (ex.: terminal, IDE ou daemon), com fallback para WScript.Shell.Run(..., 0, False).
+  const escapedCmd = psArgs.replace(/"/g, '""');
+  const vbsBody = [
+    "On Error Resume Next",
+    `cmd = "${escapedCmd}"`,
+    'Set wmi = GetObject("winmgmts:\\\\.\\root\\cimv2:Win32_Process")',
+    'Set startup = GetObject("winmgmts:\\\\.\\root\\cimv2:Win32_ProcessStartup").SpawnInstance_',
+    "startup.ShowWindow = 0",
+    "rc = -1",
+    "If Err.Number = 0 Then",
+    "  rc = wmi.Create(cmd, Null, startup, pid)",
+    "End If",
+    "If Err.Number <> 0 Or rc <> 0 Then",
+    "  Err.Clear",
+    '  CreateObject("WScript.Shell").Run cmd, 0, False',
+    "End If",
+    "",
+  ].join("\r\n");
   writeFileSync(vbsPath, vbsBody, "utf8");
   const child = spawn("wscript.exe", [vbsPath], { windowsHide: true, stdio: "ignore" });
   child.unref();
