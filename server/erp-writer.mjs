@@ -20,6 +20,7 @@ export async function applyApprovedProposal({
   role,
   executor,
   dryRun = false,
+  validateNcm = null,
   today = new Date().toISOString().slice(0, 10),
   dataDir = getDataDir(),
   env = process.env,
@@ -79,6 +80,8 @@ export async function applyApprovedProposal({
       `Cadastro alterado após a aprovação (conflito em: ${driftFields.map((d) => `${d.field} era "${d.expectedBefore}", agora "${d.liveVal}"`).join("; ")}). Nova aprovação obrigatória.`,
     );
   }
+
+  const ncmCheck = validateNcm ? await validateNcm({ changes: proposal.changes, currentRecord, referenceDate: today }) : null;
 
   if (dryRun) {
     return {
@@ -163,6 +166,7 @@ export async function applyApprovedProposal({
       productId: proposal.productId,
       changes: proposal.changes,
       expectedRows: 1,
+      ...(ncmCheck ? { expectedNcm: ncmCheck.expectedNcm } : {}),
     });
     const expectedTotal = txResult.expectedAffectedRows ?? 1;
     if (txResult.affectedRows !== expectedTotal) {

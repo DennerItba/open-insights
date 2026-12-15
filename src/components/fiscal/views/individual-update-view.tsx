@@ -52,7 +52,8 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
     try {
       const res = await localApi.analyzeMit({ query: query.trim(), referenceDate: effectiveDate });
       setMit(res);
-      setProposedNcm(res.ncmOficial?.code || res.produto.ncmAtual || "");
+      setProposedNcm(res.ncmOficial?.code || "");
+      setSelectedFields({ ncm: true, cest: false, ibscbs: false });
       setProposedCest(res.cest.candidates[0]?.cest || res.produto.cestAtual || "");
       setProposedCst(res.produto.cstIbsCbsAtual || "");
       setProposedClassTrib(res.produto.cClassTribAtual || "");
@@ -72,7 +73,11 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
       return;
     }
     const changes: Array<{ field: string; table: string; beforeValue: string; afterValue: string }> = [];
-    if (selectedFields["ncm"] && proposedNcm.trim()) {
+    if (selectedFields["ibscbs"] && (!mit.ncmOficial || mit.ncmOficial.validFrom > effectiveDate || mit.ncmOficial.validTo < effectiveDate || (selectedFields["ncm"] && proposedNcm.replace(/\D/g, "") !== mit.ncmOficial.code))) {
+      toast.warning("Corrija e aplique o NCM primeiro. Depois pesquise novamente para atualizar IBS/CBS.");
+      return;
+    }
+    if (selectedFields["ncm"] && proposedNcm.trim() && proposedNcm.trim() !== mit.produto.ncmAtual.trim()) {
       changes.push({ field: "ncm", table: "public.eq_prod", beforeValue: mit.produto.ncmAtual, afterValue: proposedNcm.replace(/\D/g, "") });
     }
     if (selectedFields["cest"] && proposedCest.trim()) {
@@ -230,6 +235,19 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
                 </Alert>
               )}
 
+              {(!mit.ncmOficial || mit.ncmOficial.validFrom > effectiveDate || mit.ncmOficial.validTo < effectiveDate) && (
+                <Alert variant="destructive">
+                  <AlertTitle>NCM exige correção antes de IBS/CBS</AlertTitle>
+                  <AlertDescription>
+                    Confirme a classificação fiscal. As opções por descrição abaixo são apenas sugestões e não comprovam enquadramento.
+                    {mit.ncmCandidatesByDescription.filter(c => c.validFrom <= effectiveDate && c.validTo >= effectiveDate).map(c => (
+                      <Button key={c.code} type="button" variant="outline" className="mt-2 block h-auto whitespace-normal text-left" onClick={() => { setProposedNcm(c.code); setSelectedFields({ ncm: true, cest: false, ibscbs: false }); }}>
+                        {c.code} — {c.description}
+                      </Button>
+                    ))}
+                  </AlertDescription>
+                </Alert>
+              )}
               {/* Comparador em 3 Colunas */}
               <div className="overflow-x-auto rounded-md border">
                 <table className="w-full text-left text-xs">

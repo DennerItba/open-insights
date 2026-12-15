@@ -215,6 +215,7 @@ export function createAnsgTransactionalExecutor(
       productId,
       changes = [],
       expectedRows = 1,
+      expectedNcm,
       allowSharedGrade = false,
       revertGradeLines = null,
     }) {
@@ -324,17 +325,38 @@ export function createAnsgTransactionalExecutor(
             throw new Error(`Escrita direta para o campo "${unsupported[0].field}" não possui rotina autorizada nesta versão.`);
           }
 
+          if (expectedNcm !== undefined) {
+            const [locked] = await tx`
+              SELECT COALESCE(TRIM(n.codigo), '') AS ncm
+              FROM ${tx(safeSchema)}.eq_prod p
+              LEFT JOIN ${tx(safeSchema)}.tb_ncm n ON n.id_ncm = p.id_ncm
+              WHERE p.id_prod = ${prodId}
+                AND EXISTS (SELECT 1 FROM ${tx(safeSchema)}.eq_prod_com c WHERE c.id_prod = p.id_prod AND c.id_emp = ${empId})
+              FOR UPDATE OF p
+            `;
+            if (!locked || locked.ncm !== expectedNcm) throw new Error("NCM ou vínculo com a empresa alterado. Refaça a análise fiscal.");
+            if (ncmChanges.length) {
+              const [impact] = await tx`
+                SELECT COUNT(DISTINCT id_emp)::int AS companies FROM ${tx(safeSchema)}.eq_prod_com WHERE id_prod = ${prodId}
+              `;
+              if (Number(impact?.companies) !== 1) throw new Error("NCM compartilhado por várias empresas: revisão de impacto obrigatória.");
+            }
+          }
+
           // 2a. Aplicar NCM em eq_prod
           for (const ch of ncmChanges) {
             const targetCode = String(ch.afterValue || "").replace(/\D/g, "");
             const [ncmRow] = await tx`
-              SELECT id_ncm FROM ${tx(safeSchema)}.tb_ncm
+              SELECT id_ncm, valida FROM ${tx(safeSchema)}.tb_ncm
               WHERE codigo = ${targetCode}
               ORDER BY CASE WHEN COALESCE(valida, 'SIM') <> 'NAO' THEN 0 ELSE 1 END, id_ncm ASC
               LIMIT 1
             `;
             if (!ncmRow) {
               throw new Error(`NCM ${targetCode} não encontrado na tabela tb_ncm.`);
+            }
+            if (expectedNcm !== undefined && String(ncmRow.valida ?? 'SIM').trim().toUpperCase() === 'NAO') {
+              throw new Error(`NCM ${targetCode} está inativo no cadastro fiscal do ANSG.`);
             }
             const res = await tx`
               UPDATE ${tx(safeSchema)}.eq_prod

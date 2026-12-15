@@ -52,6 +52,7 @@ import {
   searchLocalNcm,
   syncOfficialNcm,
 } from "./ncm.mjs";
+import { requiresNcmPreflight, validateNcmPreflight } from "./ncm-preflight.mjs";
 import { extractNormativeMetadata, saveProcessedDocument, searchDigitalLibrary } from "./normative-processor.mjs";
 import { listNotifications, markNotificationRead } from "./notifications.mjs";
 import {
@@ -1467,6 +1468,13 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           dryRun,
           dataDir,
           env: effectiveWriteEnv,
+          validateNcm: async ({ changes, currentRecord, referenceDate }) => {
+            if (!requiresNcmPreflight(changes)) return null;
+            const status = await getNcmStatus(dataDir);
+            if (!status.available || status.ageHours >= 24) await syncOfficialNcm(dataDir);
+            const { catalog } = await loadLocalNcm(dataDir);
+            return validateNcmPreflight({ changes, currentRecord, catalog, referenceDate });
+          },
         });
         return sendJson(res, 200, result);
       }

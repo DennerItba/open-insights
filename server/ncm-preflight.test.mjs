@@ -1,0 +1,14 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { validateNcmPreflight } from "./ncm-preflight.mjs";
+const catalog = {entries:[{code:"01012100",validFrom:"2025-01-01",validTo:"9999-12-31"},{code:"01012900",validFrom:"2027-01-01",validTo:"9999-12-31"}]};
+const grade = [{field:"cstIbsCbs",afterValue:"000"},{field:"cClassTrib",afterValue:"000001"}];
+const ncm = afterValue => ({field:"ncm",afterValue});
+const check = (current,changes,cat=catalog) => validateNcmPreflight({changes,currentRecord:{ncm:current},catalog:cat,referenceDate:"2026-12-15"});
+test("NCM vigente permite avaliar IBS/CBS",()=>assert.equal(check("01012100",grade).target,"01012100"));
+test("NCM ausente, zerado, inválido, futuro ou inexistente bloqueia IBS/CBS",()=>{for(const code of ["","00000000","abc","01012900","99999999"])assert.throws(()=>check(code,grade),/NCM ausente/);});
+test("Correção isolada aceita referência vigente",()=>assert.equal(check("",[ncm("01012100")]).expectedNcm,""));
+test("Correção sem referência vigente é bloqueada",()=>assert.throws(()=>check("",[ncm("01012900")]),/NCM ausente/));
+test("Alteração simultânea exige nova análise IBS/CBS",()=>assert.throws(()=>check("99999999",[ncm("01012100"),...grade]),/primeiro/));
+test("Sem catálogo não autoriza gravação",()=>assert.throws(()=>check("01012100",grade,null),/indisponível/));
+test("Campos não relacionados não exigem preflight",()=>assert.equal(check("",[{field:"cest"}],null),null));
