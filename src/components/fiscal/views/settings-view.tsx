@@ -25,6 +25,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import type { FiscalModule } from "@/components/fiscal/modules";
+import { wdtechConfirm } from "@/components/fiscal/wdtech-dialog";
 import { MultiplatformSettingsCard } from "@/components/fiscal/views/multiplatform-settings-card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -542,7 +543,14 @@ export function SettingsView({
                   <label className="text-xs">Vigência final<input type="date" className="mt-1 w-full rounded-md border bg-background p-2" value={regimeTo} onChange={e => setRegimeTo(e.target.value)} /></label>
                 </div>
                 <Button type="button" disabled={savingRegime || !fiscalRegime || !regimeFrom || !regimeTo} onClick={async () => {
-                  if (!window.confirm("Confirmar regime e período conforme a opção oficial e orientação da contabilidade?")) return;
+                  const okRegime = await wdtechConfirm({
+                    title: "Confirmar regime tributário",
+                    message: "Confirmar regime e período conforme a opção oficial e orientação da contabilidade?",
+                    details: `Regime: ${fiscalRegime}\nVigência: ${regimeFrom} a ${regimeTo}`,
+                    confirmLabel: "Salvar regime fiscal",
+                    tone: "default",
+                  });
+                  if (!okRegime) return;
                   setSavingRegime(true);
                   try {
                     await localApi.confirmCompanyFiscalRegime({ regime: fiscalRegime, validFrom: regimeFrom, validTo: regimeTo });
@@ -832,12 +840,13 @@ export function SettingsView({
                   toast.error("Conecte-se primeiro à base ANSG de testes.");
                   return;
                 }
-                const confirmed = window.confirm(
-                  `Confirmar ativação da gravação fiscal controlada EXCLUSIVAMENTE para:\n\n` +
-                    `Banco: ${live.fingerprint}\n` +
-                    `Cluster ID: ${live.clusterId}\n\n` +
-                    `Outros bancos continuarão estritamente bloqueados. Deseja prosseguir?`,
-                );
+                const confirmed = await wdtechConfirm({
+                  title: "Ativar gravação fiscal controlada",
+                  message: "Confirmar ativação da gravação fiscal controlada EXCLUSIVAMENTE para a base ANSG identificada abaixo? Outros bancos continuarão estritamente bloqueados.",
+                  details: `Banco: ${live.fingerprint}\nCluster ID: ${live.clusterId}`,
+                  confirmLabel: "Ativar gravação fiscal",
+                  tone: "destructive",
+                });
                 if (!confirmed) return;
                 setTogglingWrite(true);
                 try {

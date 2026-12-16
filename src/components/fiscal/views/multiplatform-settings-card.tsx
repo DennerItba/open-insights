@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { wdtechPrompt } from "@/components/fiscal/wdtech-dialog";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../ui/card";
@@ -352,7 +353,15 @@ export function MultiplatformSettingsCard() {
                             variant="outline"
                             className="h-7 px-2 text-[11px]"
                             onClick={async () => {
-                              const np = window.prompt(`Nova senha para ${u.username} (mínimo 6 caracteres):`);
+                              const np = await wdtechPrompt({
+                                title: `Redefinir senha — ${u.username}`,
+                                message: `Informe a nova senha para o usuário "${u.displayName}" (${u.username}).`,
+                                placeholder: "Digite a nova senha (mínimo 6 caracteres)",
+                                inputType: "password",
+                                minLength: 6,
+                                confirmLabel: "Salvar nova senha",
+                                tone: "default",
+                              });
                               if (!np) return;
                               try {
                                 await localApi.updateAuthUser(u.id, { newPassword: np });

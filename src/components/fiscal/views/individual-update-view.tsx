@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { OfficialRtcPanel } from "@/components/fiscal/official-rtc-panel";
+import { wdtechConfirm } from "@/components/fiscal/wdtech-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -101,7 +102,14 @@ export function IndividualUpdateView({ onNavigate }: { onNavigate: (id: ModuleId
         if (impact.sharedProductsCount>1) {
           const sample=impact.sharedSample.map(p=>p.id_prod+" · "+p.descricao+" · "+p.ncm).join("\n");
           if (!impact.isHomogeneousNcm || impact.sharedCompaniesCount>1) throw new Error("Grade compartilhada com regras diferentes; separe as grades no Nereus.");
-          if (!window.confirm("Grade "+impact.idGradeTrib+" afeta "+impact.sharedProductsCount+" produtos. Confirme que todos possuem a mesma regra tributária nesta operação.\n"+sample+"\nAplicar a regra à grade inteira?")) return;
+          const confirmedGrade = await wdtechConfirm({
+            title: "Grade tributária compartilhada",
+            message: `A grade ${impact.idGradeTrib} afeta ${impact.sharedProductsCount} produtos. Confirme que todos possuem a mesma regra tributária nesta operação antes de aplicar à grade inteira.`,
+            details: sample,
+            confirmLabel: "Aplicar à grade inteira",
+            tone: "warning",
+          });
+          if (!confirmedGrade) return;
           authorizedGradeScope=impact.scopeHash;
         }
       }

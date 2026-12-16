@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import type { ModuleId } from "@/components/fiscal/modules";
+import { wdtechConfirm } from "@/components/fiscal/wdtech-dialog";
 import { HistoryView } from "@/components/fiscal/views/history-view";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -106,9 +107,13 @@ export function MassUpdateView({
     const resumoTxt = nereusPreview
       ? `${nereusPreview.configsCriadas} configuração(ões) a criar, ${nereusPreview.detalhesNcmInseridos} NCM(s) e ${nereusPreview.detalhesProdInseridos} produto(s) no modo ${modoNereus}`
       : `todas as regras IBS/CBS no modo ${modoNereus}`;
-    const ok = window.confirm(
-      `Confirmar gravação no banco ANSG (Nereus)?\n\nRegime aplicado: ${regimePolicy?.regimeLabel || "Regime da empresa"} (${vigenciaNereus.slice(0, 4)})\nSerão gravadas ${resumoTxt}${permiteGrades && atualizarGrades ? " e preenchidas as grades sem IBS/CBS" : ""}.`,
-    );
+    const ok = await wdtechConfirm({
+      title: "Confirmar gravação no ANSG (Nereus)",
+      message: "Deseja gravar as regras IBS/CBS calculadas diretamente no banco ANSG?",
+      details: `Regime aplicado: ${regimePolicy?.regimeLabel || "Regime da empresa"} (${vigenciaNereus.slice(0, 4)})\nEscopo: ${resumoTxt}${permiteGrades && atualizarGrades ? "\nGrades sem IBS/CBS também serão preenchidas." : ""}`,
+      confirmLabel: "Gravar no ANSG",
+      tone: "destructive",
+    });
     if (!ok) return;
     await runNereusJob(false);
   }
@@ -152,14 +157,16 @@ export function MassUpdateView({
   const batchIds = approved.filter((p) => selected.includes(p.id)).map((p) => p.id);
 
   async function applyBatch() {
-    if (
-      busyId ||
-      !canApplyNow ||
-      !batchIds.length ||
-      !window.confirm(`Aplicar ${batchIds.length} propostas aprovadas ao ANSG?`)
-    ) {
+    if (busyId || !canApplyNow || !batchIds.length) {
       return;
     }
+    const confirmed = await wdtechConfirm({
+      title: "Aplicar lote de propostas aprovadas",
+      message: `Confirmar a gravação de ${batchIds.length} proposta(s) aprovada(s) no banco ANSG?`,
+      confirmLabel: `Aplicar ${batchIds.length} proposta(s)`,
+      tone: "destructive",
+    });
+    if (!confirmed) return;
     setBusyId("batch");
     setBatchResults([]);
     setBatchProgress({ done: 0, total: batchIds.length, current: "" });

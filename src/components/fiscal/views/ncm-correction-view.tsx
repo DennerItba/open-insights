@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import type { ModuleId } from "@/components/fiscal/modules";
+import { wdtechConfirm } from "@/components/fiscal/wdtech-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -335,9 +336,13 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
       let authorizedProductScope: string | undefined;
       if ((item.sharedCompaniesCount ?? 1) > 1) {
         const share = await localApi.getProductShareImpact(item.productId);
-        const okShare = window.confirm(
-          `Produto ${item.productId} (${item.descricao}) é compartilhado por ${share.sharedCompaniesCount} empresas (${share.sharedCompanies.join(", ")}).\n\nConfirmar correção do NCM para ${targetNcm} em todas as empresas vinculadas?`,
-        );
+        const okShare = await wdtechConfirm({
+          title: "Produto compartilhado entre empresas",
+          message: `O produto ${item.productId} (${item.descricao}) é compartilhado por ${share.sharedCompaniesCount} empresas. Confirmar correção do NCM para ${targetNcm} em todas as empresas vinculadas?`,
+          details: `Empresas vinculadas: ${share.sharedCompanies.join(", ")}`,
+          confirmLabel: "Confirmar em todas",
+          tone: "warning",
+        });
         if (!okShare) continue;
         authorizedProductScope = share.scopeHash;
       }
@@ -346,9 +351,12 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
       if (applyIbsCbsAfter) {
         const grade = await localApi.getGradeImpact(item.productId).catch(() => null);
         if (grade && grade.sharedProductsCount > 1 && grade.isHomogeneousNcm && grade.sharedCompaniesCount === 1) {
-          const okGrade = window.confirm(
-            `Grade tributária ${grade.idGradeTrib} do produto ${item.productId} é compartilhada por ${grade.sharedProductsCount} produtos com mesmo NCM.\n\nConfirmar atualização de IBS/CBS na grade após a correção de NCM?`,
-          );
+          const okGrade = await wdtechConfirm({
+            title: "Grade tributária compartilhada",
+            message: `A grade tributária ${grade.idGradeTrib} do produto ${item.productId} é compartilhada por ${grade.sharedProductsCount} produtos com o mesmo NCM. Confirmar atualização de IBS/CBS na grade após a correção de NCM?`,
+            confirmLabel: "Atualizar grade",
+            tone: "warning",
+          });
           if (okGrade) authorizedGradeScope = grade.scopeHash;
         }
       }
@@ -374,9 +382,12 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
     const actionLabel = applyIbsCbsAfter
       ? `corrigir o NCM, reler do PostgreSQL, reanalisar e atualizar IBS/CBS`
       : `corrigir o NCM no ANSG (com backup automático e releitura)`;
-    const confirmed = window.confirm(
-      `Confirmar aprovação formal do operador para ${actionLabel} em ${payloadItems.length} produto(s)?`,
-    );
+    const confirmed = await wdtechConfirm({
+      title: applyIbsCbsAfter ? "Corrigir NCM e atualizar IBS/CBS" : "Confirmar correção de NCM no ANSG",
+      message: `Confirmar aprovação formal do operador para ${actionLabel} em ${payloadItems.length} produto(s)?`,
+      confirmLabel: applyIbsCbsAfter ? "Corrigir e atualizar IBS/CBS" : "Gravar correção de NCM",
+      tone: "default",
+    });
     if (!confirmed) return;
 
     try {
@@ -418,9 +429,13 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
         toast.error(sim.message || "Reversão bloqueada por conflito posterior no ERP.");
         return;
       }
-      const ok = window.confirm(
-        `Confirmar restauração do backup ${executionId.slice(0, 8)}?\n\n${sim.message || "Os registros retornarão ao valor original (inclusive id_ncm original)."}`,
-      );
+      const ok = await wdtechConfirm({
+        title: `Restaurar backup ${executionId.slice(0, 8)}`,
+        message: "Confirmar restauração desta atualização no ANSG?",
+        details: sim.message || "Os registros retornarão exatamente ao valor original (inclusive id_ncm original).",
+        confirmLabel: "Restaurar backup",
+        tone: "destructive",
+      });
       if (!ok) return;
       await localApi.applyRevert(executionId);
       toast.success(`Atualização ${executionId.slice(0, 8)} restaurada com sucesso no ANSG.`);

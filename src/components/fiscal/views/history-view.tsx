@@ -3,6 +3,7 @@ import { History, Lock, Play, RefreshCw, RotateCcw, ShieldCheck } from "lucide-r
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { wdtechConfirm } from "@/components/fiscal/wdtech-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,12 @@ export function HistoryView() {
 
   async function handleRevert(executionId: string, simulate: boolean) {
     if (!simulate) {
-      const ok = window.confirm("Confirmar reversão desta execução para os valores anteriores preservados no backup?");
+      const ok = await wdtechConfirm({
+        title: "Confirmar reversão de backup",
+        message: "Deseja reverter esta execução para os valores anteriores preservados no backup SHA-256?",
+        confirmLabel: "Reverter agora",
+        tone: "destructive",
+      });
       if (!ok) return;
     }
     setBusyExecId(executionId);

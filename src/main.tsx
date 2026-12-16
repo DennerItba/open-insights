@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/sonner";
 import { FiscalManagerApp } from "@/components/fiscal/app-shell";
+import { WdtechDialogProvider } from "@/components/fiscal/wdtech-dialog";
 import "./styles.css";
 
 const queryClient = new QueryClient({
@@ -19,7 +20,9 @@ if (rootEl) {
   createRoot(rootEl).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
-        <FiscalManagerApp />
+        <WdtechDialogProvider>
+          <FiscalManagerApp />
+        </WdtechDialogProvider>
         <Toaster richColors position="bottom-right" />
       </QueryClientProvider>
     </StrictMode>,

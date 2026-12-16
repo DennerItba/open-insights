@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { LoginScreen } from "@/components/fiscal/login-screen";
+import { wdtechConfirm } from "@/components/fiscal/wdtech-dialog";
 import { FISCAL_MODULES, PRIMARY_NAV_MODULES, type ModuleId, type PrimaryNavItem } from "@/components/fiscal/modules";
 import { useFiscalNavigation } from "@/components/fiscal/navigation-history";
 import { DashboardView } from "@/components/fiscal/views/dashboard-view";
@@ -102,12 +103,24 @@ export function FiscalManagerApp() {
     return Boolean(el.querySelector('[aria-busy="true"], button:disabled .animate-spin'));
   }, [queryClient]);
 
-  const confirmLeaveIfNeeded = useCallback(() => {
+  const confirmLeaveIfNeeded = useCallback(async () => {
     if (hasOngoingOperation()) {
-      return window.confirm("Há uma operação fiscal em andamento nesta tela. Deseja realmente sair antes da conclusão?");
+      return wdtechConfirm({
+        title: "Operação fiscal em andamento",
+        message: "Há uma operação fiscal em andamento nesta tela. Deseja realmente sair antes da conclusão?",
+        confirmLabel: "Sair mesmo assim",
+        cancelLabel: "Continuar aqui",
+        tone: "warning",
+      });
     }
     if (hasUnsavedChanges) {
-      return window.confirm("Existem alterações ainda não salvas neste formulário. Deseja sair desta tela e descartar as alterações?");
+      return wdtechConfirm({
+        title: "Alterações não salvas",
+        message: "Existem alterações ainda não salvas neste formulário. Deseja sair desta tela e descartar as alterações?",
+        confirmLabel: "Descartar e sair",
+        cancelLabel: "Continuar editando",
+        tone: "warning",
+      });
     }
     return true;
   }, [hasOngoingOperation, hasUnsavedChanges]);
@@ -115,18 +128,22 @@ export function FiscalManagerApp() {
   const setActiveId = useCallback(
     (nextId: ModuleId) => {
       if (nextId === activeId) return;
-      if (!confirmLeaveIfNeeded()) return;
-      setHasUnsavedChanges(false);
-      rawNavigate(nextId);
+      void (async () => {
+        if (!(await confirmLeaveIfNeeded())) return;
+        setHasUnsavedChanges(false);
+        rawNavigate(nextId);
+      })();
     },
     [activeId, confirmLeaveIfNeeded, rawNavigate],
   );
 
   const goBack = useCallback(() => {
     if (!canGoBack) return;
-    if (!confirmLeaveIfNeeded()) return;
-    setHasUnsavedChanges(false);
-    rawGoBack();
+    void (async () => {
+      if (!(await confirmLeaveIfNeeded())) return;
+      setHasUnsavedChanges(false);
+      rawGoBack();
+    })();
   }, [canGoBack, confirmLeaveIfNeeded, rawGoBack]);
 
   useEffect(() => {
@@ -629,9 +646,11 @@ export function FiscalManagerApp() {
           <button
             type="button"
             onClick={() => {
-              if (!confirmLeaveIfNeeded()) return;
-              setMobileMenuOpen(false);
-              setShowExitModal(true);
+              void (async () => {
+                if (!(await confirmLeaveIfNeeded())) return;
+                setMobileMenuOpen(false);
+                setShowExitModal(true);
+              })();
             }}
             title={authMeQuery.data?.isRemoteRequest ? "Sair da conta" : "Sair e fechar o aplicativo"}
             className={`flex w-full items-center gap-1.5 rounded-md border border-sidebar-border/80 px-2 py-1.5 text-[11px] font-medium text-sidebar-foreground/85 transition-colors hover:border-destructive/50 hover:bg-destructive/20 hover:text-white ${
