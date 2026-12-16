@@ -78,12 +78,21 @@ export const LEGAL_BASE = [
   },
   {
     id: "portal-nfe-it-2025-002",
-    norma: "Informe Técnico 2025.002 & NT Reforma Tributária (NF-e / NFC-e)",
+    norma: "Informe Técnico 2025.002 & NT 2025.002-RTC v1.50 (NF-e / NFC-e)",
     publicacao: "2026-10-30",
     vigencia: "2026-01-01 a vigente",
     orgao: "Portal Nacional NF-e / ENCAT / RFB",
     url: "https://www.nfe.fazenda.gov.br/portal/listaConteudo.aspx?tipoConteudo=%2FNJarYc9nus%3D",
-    resumo: "Publica as tabelas de domínio oficiais de CST IBS/CBS, cClassTrib, regras de validação de grupos tributários e compatibilidade por modelo de documento (NF-e / NFC-e).",
+    resumo: "Publica as tabelas de domínio oficiais de CST IBS/CBS, cClassTrib, referenciamento item a item na devolução (VC02-14), reformulação monofásica de combustíveis (v1.50) e compatibilidade por modelo de documento (NF-e / NFC-e).",
+  },
+  {
+    id: "nt-2026-008-rtc",
+    norma: "Nota Técnica 2026.008 (v1.01 e v1.02) — Cálculo por fora e Valor Líquido sem Tributos",
+    publicacao: "2026-12-14",
+    vigencia: "2026-12-14 a vigente (v1.02) · 2027-01-01 (v1.01 por fora)",
+    orgao: "Portal Nacional NF-e / ENCAT / RFB",
+    url: "https://www.nfe.fazenda.gov.br/portal/listaConteudo.aspx?tipoConteudo=04BIflQt1aY=",
+    resumo: "Regulamenta a soma por fora de CBS, IBS UF e IBS Município no total da venda (vNFTot — LC 214/2025, art. 12, v1.01) e as tags de valor líquido sem tributos por item e total (vUnComLiq, vProdLiq e vProdLiqTot — v1.02).",
   },
   {
     id: "cgibs-regulamentacao",

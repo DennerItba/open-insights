@@ -39,6 +39,13 @@ import {
 import { getCentralTablesSummary, syncIbgeMunicipios } from "./central-catalog.mjs";
 import { CONFAZ_CEST_SEGMENTS, importLocalCestCatalog, loadLocalCestCatalog, matchCestForNcm } from "./cest.mjs";
 import { getCompanyFiscalContext, confirmCompanyFiscalRegime, loadSavedCompanyProfile, searchCnaeCatalog, syncCompanyFiscalProfile } from "./company-profile.mjs";
+import {
+  auditDfeXmlAgainstRules,
+  calculateNt2026008Values,
+  inspectAnsgDfeRules,
+  listRecentAnsgXmls,
+  readAnsgXmlById,
+} from "./dfe-rules.mjs";
 import { hasProtectedPassword, loadProtectedPassword, saveProtectedPassword } from "./dpapi.mjs";
 import { listBackups } from "./backup.mjs";
 import { runSystemDiagnostics } from "./diagnostics.mjs";
@@ -1831,6 +1838,76 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           "content-disposition": `attachment; filename="correcao-ncm-empresa-${cfg.companyId}.csv"`,
         });
         return res.end(csv);
+      }
+
+      if (pathname === "/api/dfe-rules" && method === "GET") {
+        const refDate = url.searchParams.get("referenceDate") || new Date().toISOString().slice(0, 10);
+        const params = await resolveSavedAnsgParams(dataDir);
+        const data = await inspectAnsgDfeRules(params, params.companyId, { referenceDate: refDate });
+        return sendJson(res, 200, data);
+      }
+
+      if (pathname === "/api/dfe-rules/calculate-nt2026008" && method === "POST") {
+        const body = await readJsonBody(req);
+        const refDate =
+          typeof body.referenceDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.referenceDate)
+            ? body.referenceDate
+            : new Date().toISOString().slice(0, 10);
+        let ctxFromAnsg = null;
+        if (body.useAnsgVigency !== false) {
+          try {
+            const params = await resolveSavedAnsgParams(dataDir);
+            const dfe = await inspectAnsgDfeRules(params, params.companyId, { referenceDate: refDate });
+            ctxFromAnsg = dfe.effectiveContext;
+          } catch {
+            ctxFromAnsg = null;
+          }
+        }
+        const calc = calculateNt2026008Values({
+          ...body,
+          referenceDate: refDate,
+          sumCbsPorFora:
+            typeof body.sumCbsPorFora === "boolean" ? body.sumCbsPorFora : ctxFromAnsg?.sumCbsPorFora,
+          sumIbsUfPorFora:
+            typeof body.sumIbsUfPorFora === "boolean" ? body.sumIbsUfPorFora : ctxFromAnsg?.sumIbsUfPorFora,
+          sumIbsMunPorFora:
+            typeof body.sumIbsMunPorFora === "boolean" ? body.sumIbsMunPorFora : ctxFromAnsg?.sumIbsMunPorFora,
+          exigeValorLiquidoSemTributos:
+            typeof body.exigeValorLiquidoSemTributos === "boolean"
+              ? body.exigeValorLiquidoSemTributos
+              : ctxFromAnsg?.exigeValorLiquidoSemTributos,
+        });
+        return sendJson(res, 200, calc);
+      }
+
+      if (pathname === "/api/dfe-rules/recent-xmls" && method === "GET") {
+        const limit = Number(url.searchParams.get("limit") || 15);
+        const params = await resolveSavedAnsgParams(dataDir);
+        const items = await listRecentAnsgXmls(params, params.companyId, { limit });
+        return sendJson(res, 200, { total: items.length, items });
+      }
+
+      if (pathname === "/api/dfe-rules/audit-xml" && method === "POST") {
+        const body = await readJsonBody(req);
+        const refDate =
+          typeof body.referenceDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.referenceDate)
+            ? body.referenceDate
+            : new Date().toISOString().slice(0, 10);
+        const params = await resolveSavedAnsgParams(dataDir).catch(() => null);
+        let xmlText = String(body.xml || "").trim();
+        let sourceMeta = { origin: "manual", idXml: null, chave: null };
+        if (!xmlText && body.idXml && params) {
+          const loaded = await readAnsgXmlById(params, params.companyId, body.idXml);
+          xmlText = loaded.xml;
+          sourceMeta = { origin: "ansg", idXml: loaded.idXml, chave: loaded.chave };
+        }
+        let effectiveContext = null;
+        if (params) {
+          const dfe = await inspectAnsgDfeRules(params, params.companyId, { referenceDate: refDate }).catch(() => null);
+          effectiveContext = dfe?.effectiveContext || null;
+        }
+        const audit = auditDfeXmlAgainstRules(xmlText, { effectiveContext, referenceDate: refDate });
+        return sendJson(res, 200, { ...audit, source: sourceMeta });
       }
 
       if (pathname === "/api/ansg/config-trib" && method === "GET") {

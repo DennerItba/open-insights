@@ -1254,6 +1254,22 @@ export const localApi = {
     const path = `/api/ncm-correction/export?format=${format}`;
     return base ? `${base}${path}` : path;
   },
+  getDfeRules: (referenceDate?: string) =>
+    requestJson<DfeRulesResponse>(
+      `/api/dfe-rules${referenceDate ? `?referenceDate=${encodeURIComponent(referenceDate)}` : ""}`,
+    ),
+  calculateNt2026008: (payload: Nt2026008CalculationInput) =>
+    requestJson<Nt2026008CalculationResult>("/api/dfe-rules/calculate-nt2026008", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getRecentDfeXmls: (limit = 15) =>
+    requestJson<{ total: number; items: RecentDfeXmlItem[] }>(`/api/dfe-rules/recent-xmls?limit=${limit}`),
+  auditDfeXml: (payload: { xml?: string; idXml?: string; referenceDate?: string }) =>
+    requestJson<DfeXmlAuditResponse>("/api/dfe-rules/audit-xml", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 export type AuthUser = {
@@ -1724,4 +1740,175 @@ export type ApprovedNcmRuleItem = {
   approvedBy: string;
   approvedAt: string;
   active: boolean;
+};
+
+export type DfeRuleItem = {
+  id: number;
+  codigo: string;
+  descricao: string;
+  legislacao: string;
+  modelo: string;
+  categoria: string;
+  escopo: string;
+  resumo: string;
+  vinculadaEmpresa: boolean;
+  ativo: boolean;
+  dtInicio: string | null;
+  dtFinal: string | null;
+  status: "vigente_ativa" | "vigencia_futura" | "inativa_uf" | "expirada";
+  statusLabel: string;
+  vigenteNaData: boolean;
+  atendidaWdtech: boolean;
+};
+
+export type DfeEffectiveContext = {
+  exigeCBenef: boolean;
+  excluiIcmsPisCofins: boolean;
+  monofasiaCombustiveisIcms: boolean;
+  obrigaNfe55Cnpj: boolean;
+  reformaTributariaRtc: boolean;
+  vedaNfeRefNfce: boolean;
+  vedaNfcePosSemIntegracao: boolean;
+  exigeRefDevolucaoItem: boolean;
+  monofasiaCombustiveisV150: boolean;
+  sumCbsPorFora: boolean;
+  sumIbsUfPorFora: boolean;
+  sumIbsMunPorFora: boolean;
+  exigeValorLiquidoSemTributos: boolean;
+};
+
+export type DfeRulesResponse = {
+  source: "ansg" | "catalog_fallback";
+  referenceDate: string;
+  company: { id: string; razao: string; fantasia: string; cnpj: string; crt: number | null; uf: string };
+  summary: {
+    total: number;
+    vigentesAtivas: number;
+    vigenciaFutura: number;
+    inativasUf: number;
+    atendidasWdtech: number;
+  };
+  effectiveContext: DfeEffectiveContext;
+  rules: DfeRuleItem[];
+};
+
+export type Nt2026008CalculationInput = {
+  referenceDate?: string;
+  useAnsgVigency?: boolean;
+  quantidade?: number;
+  valorUnitarioComercial?: number;
+  desconto?: number;
+  frete?: number;
+  seguro?: number;
+  outrasDespesas?: number;
+  vIcms?: number;
+  vPis?: number;
+  vCofins?: number;
+  vIss?: number;
+  aliqCbs?: number;
+  aliqIbsUf?: number;
+  aliqIbsMun?: number;
+  reducaoIbsPercent?: number;
+  reducaoCbsPercent?: number;
+  sumCbsPorFora?: boolean;
+  sumIbsUfPorFora?: boolean;
+  sumIbsMunPorFora?: boolean;
+  exigeValorLiquidoSemTributos?: boolean;
+};
+
+export type Nt2026008CalculationResult = {
+  referenceDate: string;
+  regrasAplicadas: {
+    regra11SomaCbsPorFora: boolean;
+    regra12SomaIbsUfPorFora: boolean;
+    regra13SomaIbsMunPorFora: boolean;
+    regra14ValorLiquidoSemTributos: boolean;
+  };
+  totais: {
+    vProdTot: number;
+    vDescTot: number;
+    vAcessoriosTot: number;
+    tributosPorDentroTot: number;
+    vProdLiqTot: number;
+    vBCTot: number;
+    vCBSTot: number;
+    vIBSUFTot: number;
+    vIBSMunTot: number;
+    vIBSTot: number;
+    vNFTotSemPorFora: number;
+    acrescimoCbsPorFora: number;
+    acrescimoIbsUfPorFora: number;
+    acrescimoIbsMunPorFora: number;
+    totalPorForaSomado: number;
+    vNFTot: number;
+  };
+  items: Array<{
+    nItem: number;
+    descricao: string;
+    quantidade: number;
+    vUnCom: number;
+    vProd: number;
+    vDesc: number;
+    tributosPorDentro: number;
+    vUnComLiq: number;
+    vProdLiq: number;
+    vBC: number;
+    aliqCbsEfetiva: number;
+    aliqIbsUfEfetiva: number;
+    aliqIbsMunEfetiva: number;
+    vCBS: number;
+    vIBSUF: number;
+    vIBSMun: number;
+    vIBS: number;
+  }>;
+  fundamentoLegal: string;
+  xmlPreview: string;
+};
+
+export type RecentDfeXmlItem = {
+  idXml: string;
+  idLdcto: string;
+  chave: string;
+  modelo: string;
+  numero: string;
+  serie: string;
+  dhEmi: string;
+  vNF: string;
+  statusSefaz: string;
+  motivoSefaz: string;
+};
+
+export type DfeXmlAuditFinding = {
+  id: number;
+  codigo: string;
+  descricao: string;
+  legislacao: string;
+  ativoNaUf: boolean;
+  status: "conforme" | "violacao" | "alerta" | "nao_aplicavel";
+  detail: string;
+};
+
+export type DfeXmlAuditResponse = {
+  referenceDate: string;
+  source?: { origin: string; idXml: string | null; chave: string | null };
+  documento: {
+    modelo: string;
+    numero: string;
+    serie: string;
+    dhEmi: string;
+    tpNF: string;
+    finNFe: string;
+    itens: number;
+    vNF: number;
+    vNFTot: number;
+    vProdLiqTot: number | null;
+  };
+  summary: {
+    totalRegras: number;
+    conformes: number;
+    violacoes: number;
+    alertas: number;
+    naoAplicaveis: number;
+  };
+  findings: DfeXmlAuditFinding[];
 };
