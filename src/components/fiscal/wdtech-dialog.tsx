@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle2, Info, KeyRound, ShieldAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { Button } from "@/components/ui/button";
+import { Button } from "../ui/button";
 
 export type WdtechDialogTone = "default" | "warning" | "destructive" | "success";
 
