@@ -337,7 +337,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       pathname === "/api/auth/logout" ||
       pathname === "/api/health" ||
       pathname === "/api/app-update" ||
-      pathname === "/api/app-update/status";
+      pathname === "/api/app-update/status" ||
+      (pathname === "/api/app-update/apply" && directLocal && !remoteCfg.requireAuth);
 
     // Impedir acesso externo enquanto a senha padrão estiver ativa ou antes do provisionamento do administrador
     if (!directLocal && pathname.startsWith("/api/") && pathname !== "/api/auth/me" && pathname !== "/api/health" && pathname !== "/api/app-update" && !extCheck.allowed) {
@@ -666,7 +667,8 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       if (pathname === "/api/app-update/apply" && method === "POST") {
-        if (!authSess || authSess.role !== "administrador") {
+        const allowLocalNoAuth = directLocal && !remoteCfg.requireAuth;
+        if (!allowLocalNoAuth && (!authSess || authSess.role !== "administrador")) {
           return sendJson(res, 403, { error: "Apenas usuários com perfil Administrador podem aplicar atualizações do sistema." });
         }
         const currentVersion = await getAppVersion();
@@ -681,7 +683,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
               {
                 category: "sistema",
                 action: "aplicar_atualizacao_app",
-                actor: authSess.operatorName || authSess.username,
+                actor: authSess?.operatorName || authSess?.username || "Operador Local",
                 message: `Atualização in-app iniciada de v${fromVer} para v${toVer} (SHA-256 ${sha256.slice(0, 12)}…).`,
                 meta: { fromVersion: fromVer, toVersion: toVer, sha256 },
               },

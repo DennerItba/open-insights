@@ -192,6 +192,8 @@ export function FiscalManagerApp() {
   const [inAppJob, setInAppJob] = useState<InAppUpdateJob | null>(null);
 
   const isAdminUser = authMeQuery.data?.user?.role === "administrador";
+  const canTriggerInAppUpdate =
+    isAdminUser || Boolean(authMeQuery.data && !authMeQuery.data.requireAuth && !authMeQuery.data.isRemoteRequest);
 
   const handleApplyInAppUpdate = useCallback(async () => {
     if (applyingUpdate) return;
@@ -282,25 +284,20 @@ export function FiscalManagerApp() {
     try {
       const fresh = await localApi.getAppUpdate(true);
       queryClient.setQueryData(["local", "app-update"], fresh);
-      if (fresh.updateAvailable && fresh.latestVersion && (fresh.canAutoApply || fresh.downloadUrl)) {
+      if (fresh.updateAvailable && fresh.latestVersion && fresh.canAutoApply) {
         setDismissedUpdateVersion(null);
-        const canAuto = Boolean(fresh.canAutoApply && isAdminUser);
-        toast.info(`Nova versão disponível: v${fresh.latestVersion}`, {
+        const canAuto = Boolean(fresh.canAutoApply && canTriggerInAppUpdate);
+        toast.info(`Existe uma atualização disponível: v${fresh.latestVersion}`, {
           description: canAuto
-            ? `Versão instalada: v${fresh.currentVersion}. Atualize em 1 clique direto pelo sistema.`
-            : `Versão instalada: v${fresh.currentVersion}. Clique para baixar o instalador.`,
+            ? `Versão instalada: v${fresh.currentVersion}. Clique em Atualizar agora para atualizar automaticamente pelo sistema.`
+            : `Versão instalada: v${fresh.currentVersion}. Faça login como Administrador para aplicar a atualização pelo sistema.`,
           duration: 20000,
           action: canAuto
             ? {
                 label: "Atualizar agora",
                 onClick: () => void handleApplyInAppUpdate(),
               }
-            : fresh.downloadUrl
-              ? {
-                  label: "Baixar atualização",
-                  onClick: () => window.open(fresh.downloadUrl!, "_blank", "noopener,noreferrer"),
-                }
-              : undefined,
+            : undefined,
         });
       } else if (fresh.checkFailed) {
         toast.warning("Não foi possível verificar atualizações agora", {
@@ -324,7 +321,7 @@ export function FiscalManagerApp() {
     } finally {
       setCheckingUpdate(false);
     }
-  }, [checkingUpdate, handleApplyInAppUpdate, isAdminUser, queryClient]);
+  }, [checkingUpdate, handleApplyInAppUpdate, canTriggerInAppUpdate, queryClient]);
 
   const [portalUrl, setPortalUrl] = useState("");
   const isHostedPortal = window.location.hostname.endsWith(".vercel.app");
@@ -353,30 +350,26 @@ export function FiscalManagerApp() {
   const healthQuery = useQuery({ queryKey: ["local", "health"], queryFn: localApi.health, enabled: !isAuthBlocked && !authUnavailable });
 
   useEffect(() => {
+    if (!authMeQuery.isFetched) return;
     const update = appUpdateQuery.data;
-    if (!update?.updateAvailable || !update.latestVersion || (!update.canAutoApply && !update.downloadUrl)) return;
+    if (!update?.updateAvailable || !update.latestVersion || !update.canAutoApply) return;
     if (notifiedAppUpdateVersion.current === update.latestVersion) return;
 
     notifiedAppUpdateVersion.current = update.latestVersion;
-    const canAuto = Boolean(update.canAutoApply && isAdminUser);
+    const canAuto = Boolean(update.canAutoApply && canTriggerInAppUpdate);
     toast.info("Existe uma atualização disponível", {
       description: canAuto
-        ? `A versão v${update.latestVersion} está pronta para atualização rápida direto pelo sistema (atual: v${update.currentVersion}).`
-        : `A versão v${update.latestVersion} está disponível. Versão instalada: v${update.currentVersion}.`,
+        ? `A versão v${update.latestVersion} está pronta para atualização automática direto pelo sistema (atual: v${update.currentVersion}).`
+        : `A versão v${update.latestVersion} está disponível (atual: v${update.currentVersion}). Entre como Administrador para atualizar pelo sistema.`,
       duration: 20000,
       action: canAuto
         ? {
             label: "Atualizar agora",
             onClick: () => void handleApplyInAppUpdate(),
           }
-        : update.downloadUrl
-          ? {
-              label: "Baixar atualização",
-              onClick: () => window.open(update.downloadUrl!, "_blank", "noopener,noreferrer"),
-            }
-          : undefined,
+        : undefined,
     });
-  }, [appUpdateQuery.data, handleApplyInAppUpdate, isAdminUser]);
+  }, [appUpdateQuery.data, authMeQuery.isFetched, handleApplyInAppUpdate, canTriggerInAppUpdate]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -563,23 +556,19 @@ export function FiscalManagerApp() {
         <div className="space-y-2 border-t border-sidebar-border px-2.5 py-3 text-[11px] text-sidebar-foreground/75">
           {appUpdateQuery.data?.updateAvailable &&
             appUpdateQuery.data.latestVersion &&
-            (appUpdateQuery.data.canAutoApply || appUpdateQuery.data.downloadUrl) && (
+            appUpdateQuery.data.canAutoApply && (
               <button
                 type="button"
                 disabled={applyingUpdate}
                 onClick={() => {
                   setDismissedUpdateVersion(null);
-                  if (appUpdateQuery.data?.canAutoApply && isAdminUser) {
+                  if (canTriggerInAppUpdate) {
                     void handleApplyInAppUpdate();
-                  } else if (appUpdateQuery.data?.downloadUrl) {
-                    window.open(appUpdateQuery.data.downloadUrl, "_blank", "noopener,noreferrer");
+                  } else {
+                    toast.info("Faça login como Administrador para aplicar a atualização pelo sistema.");
                   }
                 }}
-                title={
-                  appUpdateQuery.data.canAutoApply && isAdminUser
-                    ? `Atualizar agora para v${appUpdateQuery.data.latestVersion} direto pelo sistema`
-                    : `Baixar nova versão v${appUpdateQuery.data.latestVersion}`
-                }
+                title={`Atualizar agora para v${appUpdateQuery.data.latestVersion} direto pelo sistema`}
                 className={`flex w-full items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-2 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-70 ${
                   collapsed ? "px-1" : ""
                 }`}
@@ -717,7 +706,7 @@ export function FiscalManagerApp() {
 
         {appUpdateQuery.data?.updateAvailable &&
           appUpdateQuery.data.latestVersion &&
-          (appUpdateQuery.data.canAutoApply || appUpdateQuery.data.downloadUrl) &&
+          appUpdateQuery.data.canAutoApply &&
           (applyingUpdate || dismissedUpdateVersion !== appUpdateQuery.data.latestVersion) && (
             <div
               role="status"
@@ -733,11 +722,9 @@ export function FiscalManagerApp() {
                       </strong>{" "}
                       <span className="text-muted-foreground">
                         (instalada: v{appUpdateQuery.data.currentVersion}
-                        {appUpdateQuery.data.canAutoApply && appUpdateQuery.data.packageSize
-                          ? ` · pacote rápido ${(appUpdateQuery.data.packageSize / (1024 * 1024)).toFixed(2).replace(".", ",")} MB`
-                          : appUpdateQuery.data.assetSize
-                            ? ` · ${(appUpdateQuery.data.assetSize / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`
-                            : ""}
+                        {appUpdateQuery.data.packageSize
+                          ? ` · ${(appUpdateQuery.data.packageSize / (1024 * 1024)).toFixed(2).replace(".", ",")} MB`
+                          : ""}
                         )
                       </span>
                       {appUpdateQuery.data.releaseNotes && !applyingUpdate && (
@@ -748,46 +735,26 @@ export function FiscalManagerApp() {
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    {appUpdateQuery.data.canAutoApply && isAdminUser ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={applyingUpdate}
-                        className="h-7 gap-1.5 bg-emerald-600 px-3 text-xs text-white hover:bg-emerald-700"
-                        onClick={() => void handleApplyInAppUpdate()}
-                      >
-                        {applyingUpdate ? (
-                          <RefreshCw className="size-3.5 animate-spin" />
-                        ) : (
-                          <Download className="size-3.5" />
-                        )}
-                        {applyingUpdate ? "Atualizando..." : "Atualizar agora"}
-                      </Button>
-                    ) : (
-                      appUpdateQuery.data.downloadUrl && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          className="h-7 gap-1.5 bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700"
-                          onClick={() => window.open(appUpdateQuery.data!.downloadUrl!, "_blank", "noopener,noreferrer")}
-                        >
-                          <Download className="size-3.5" />
-                          Baixar atualização
-                        </Button>
-                      )
-                    )}
-                    {appUpdateQuery.data.canAutoApply && appUpdateQuery.data.downloadUrl && !applyingUpdate && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-7 px-2 text-xs"
-                        title="Baixar instalador completo (.exe) para instalar em outro computador"
-                        onClick={() => window.open(appUpdateQuery.data!.downloadUrl!, "_blank", "noopener,noreferrer")}
-                      >
-                        Instalador .exe
-                      </Button>
-                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={applyingUpdate}
+                      className="h-7 gap-1.5 bg-emerald-600 px-3 text-xs text-white hover:bg-emerald-700"
+                      onClick={() => {
+                        if (canTriggerInAppUpdate) {
+                          void handleApplyInAppUpdate();
+                        } else {
+                          toast.info("Faça login como Administrador para aplicar a atualização pelo sistema.");
+                        }
+                      }}
+                    >
+                      {applyingUpdate ? (
+                        <RefreshCw className="size-3.5 animate-spin" />
+                      ) : (
+                        <Download className="size-3.5" />
+                      )}
+                      {applyingUpdate ? "Atualizando..." : "Atualizar agora"}
+                    </Button>
                     {appUpdateQuery.data.releaseUrl && !applyingUpdate && (
                       <Button
                         type="button"
