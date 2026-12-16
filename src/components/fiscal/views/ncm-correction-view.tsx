@@ -506,211 +506,364 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
         </Alert>
       )}
 
-      {/* 10 Indicadores Obrigatórios */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-        {[
-          { label: "Total de produtos", value: summary.totalProdutos, filter: "TODOS", cls: "" },
-          { label: "Produtos analisados", value: summary.produtosAnalisados, filter: "TODOS", cls: "" },
-          { label: "NCMs válidos", value: summary.ncmsValidos, filter: "VALIDADO", cls: "text-emerald-600 dark:text-emerald-400" },
-          { label: "NCMs incorretos", value: summary.ncmsIncorretos, filter: "DIVERGENTES", cls: "text-amber-600 dark:text-amber-400" },
-          { label: "NCMs ausentes", value: summary.ncmsAusentes, filter: "AUSENTES", cls: "text-destructive" },
-          { label: "Correções identificadas", value: summary.correcoesIdentificadas, filter: "CORRECAO_SEGURA", cls: "text-primary" },
-          { label: "Correções realizadas", value: summary.correcoesRealizadas, filter: "CORRIGIDOS", cls: "text-emerald-600 dark:text-emerald-400" },
-          { label: "Pendências de revisão", value: summary.pendenciasRevisao, filter: "REVISAO_NECESSARIA", cls: "text-amber-600 dark:text-amber-400" },
-          { label: "Produtos bloqueados", value: summary.produtosBloqueados, filter: "BLOQUEADO", cls: "text-destructive" },
-          { label: "Liberados para IBS/CBS", value: summary.produtosLiberadosIbsCbs, filter: "LIBERADOS", cls: "text-emerald-600 dark:text-emerald-400" },
-        ].map((kpi) => (
-          <button
-            key={kpi.label}
-            type="button"
-            onClick={() => {
-              setRecentlyCorrectedIds([]);
-              setStatusFilter(kpi.filter);
-              setPage(1);
-            }}
-            className="rounded-lg border bg-card p-3 text-left transition-colors hover:border-primary/60"
-          >
-            <p className="text-[11px] text-muted-foreground">{kpi.label}</p>
-            <p className={`mt-1 font-mono text-xl font-bold tabular-nums ${kpi.cls}`}>
-              {kpi.value.toLocaleString("pt-BR")}
-            </p>
-          </button>
-        ))}
-      </div>
-
-      {/* Barra de Ações (Todos os 13 Botões Funcionais Obrigatórios) */}
-      <Card>
-        <CardContent className="space-y-3 pt-4">
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" variant="outline" disabled={syncingNcm || isJobRunning} onClick={() => void handleSyncOfficialNcm()}>
-              <RefreshCw className={`size-3.5 ${syncingNcm ? "animate-spin" : ""}`} />
-              Atualizar tabela oficial NCM
-            </Button>
-
-            <Button type="button" size="sm" disabled={isJobRunning} onClick={() => void handleAnalyzeAll()}>
-              {isJobRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
-              Analisar todos os produtos
-            </Button>
-
-            <Button type="button" size="sm" variant="secondary" disabled={isJobRunning || selectedIds.length === 0} onClick={() => void handleAnalyzeSelected()}>
-              <Search className="size-3.5" />
-              Analisar produtos selecionados ({selectedIds.length})
-            </Button>
-
-            <Button
+      {/* 10 Indicadores Obrigatórios — compactos com realce do filtro ativo */}
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <span className="font-medium">Indicadores da análise (clique em qualquer cartão para filtrar a tabela)</span>
+          {statusFilter !== "TODOS" && (
+            <button
               type="button"
-              size="sm"
-              variant="outline"
-              disabled={selectedIds.length !== 1 || Boolean(researchingId)}
               onClick={() => {
-                if (selectedIds[0]) void handleResearchProduct(selectedIds[0]);
-              }}
-            >
-              <Sparkles className="size-3.5" />
-              Pesquisar NCM correto
-            </Button>
-
-            <Button type="button" size="sm" variant="outline" disabled={selectedIds.length === 0} onClick={handleApproveSelected}>
-              <CheckCircle2 className="size-3.5" />
-              Aprovar correções selecionadas ({approvedIds.length})
-            </Button>
-
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={!canApplyNow || isJobRunning || selectedIds.length !== 1}
-              onClick={() => {
-                const it = items.find((x) => x.productId === selectedIds[0]);
-                if (it) void handleIndividualCorrect(it, false);
-              }}
-            >
-              <ShieldCheck className="size-3.5" />
-              Corrigir NCM individual
-            </Button>
-
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={!canApplyNow || isJobRunning || (approvedIds.length === 0 && selectedIds.length === 0)}
-              onClick={() => void handleMassCorrect(false)}
-            >
-              <Layers className="size-3.5" />
-              Corrigir NCM em massa
-            </Button>
-
-            <Button
-              type="button"
-              size="sm"
-              disabled={!canApplyNow || isJobRunning || (approvedIds.length === 0 && selectedIds.length === 0)}
-              onClick={() => void handleMassCorrect(true)}
-            >
-              <Sparkles className="size-3.5" />
-              Corrigir NCM e atualizar IBS/CBS
-            </Button>
-
-            <Button
-              type="button"
-              size="sm"
-              variant={statusFilter === "PENDENCIAS" ? "default" : "outline"}
-              onClick={() => {
-                setStatusFilter("PENDENCIAS");
+                setRecentlyCorrectedIds([]);
+                setStatusFilter("TODOS");
                 setPage(1);
               }}
+              className="font-medium text-primary hover:underline"
             >
-              <AlertTriangle className="size-3.5" />
-              Revisar pendências ({summary.pendenciasRevisao + summary.produtosBloqueados})
-            </Button>
-
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={!analysis}
-              onClick={() => window.open(localApi.getNcmCorrectionExportUrl("csv"), "_blank", "noopener,noreferrer")}
-            >
-              <Download className="size-3.5" />
-              Exportar relatório
-            </Button>
-
-            <Button type="button" size="sm" variant="outline" onClick={() => onNavigate("historico-reversao")}>
-              <History className="size-3.5" />
-              Histórico de alterações
-            </Button>
-
-            <Button type="button" size="sm" variant="outline" onClick={() => setShowRestorePanel((v) => !v)}>
-              <RotateCcw className="size-3.5" />
-              Restaurar atualização
-            </Button>
-
-            <Button type="button" size="sm" variant="destructive" disabled={!isJobRunning} onClick={() => void handleCancelJob()}>
-              <XCircle className="size-3.5" />
-              Cancelar processamento
-            </Button>
-          </div>
-
-          <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-            <input
-              type="checkbox"
-              checked={allowCreateMissingNcm}
-              onChange={(e) => setAllowCreateMissingNcm(e.target.checked)}
-            />
-            Cadastrar automaticamente em <code>tb_ncm</code> (via sequência nativa <code>g_id_ncm</code> + <code>tb_genero</code>) quando o NCM oficial vigente ainda não existir no ANSG
-          </label>
-
-          {/* Barra de Progresso Real */}
-          {activeJob && (
-            <div className="space-y-1.5 rounded-md border bg-muted/30 p-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold">{activeJob.stage}</span>
-                <span className="font-mono tabular-nums">
-                  {activeJob.processed.toLocaleString("pt-BR")} / {activeJob.total.toLocaleString("pt-BR")} · {activeJob.percent}%
-                  {"succeeded" in activeJob ? ` · ${activeJob.succeeded} ok · ${activeJob.failed} falha(s)` : ""}
-                </span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  className={`h-full transition-all duration-300 ${
-                    activeJob.status === "failed"
-                      ? "bg-destructive"
-                      : activeJob.status === "completed"
-                        ? "bg-emerald-600"
-                        : "bg-primary"
-                  }`}
-                  style={{ width: `${activeJob.percent}%` }}
-                />
-              </div>
-              <p className="text-[11px] text-muted-foreground">{activeJob.detail}</p>
-            </div>
+              Limpar filtro ativo
+            </button>
           )}
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          {[
+            { label: "Total de produtos", value: summary.totalProdutos, filter: "TODOS", cls: "" },
+            { label: "Produtos analisados", value: summary.produtosAnalisados, filter: "TODOS", cls: "" },
+            { label: "NCMs válidos", value: summary.ncmsValidos, filter: "VALIDADO", cls: "text-emerald-600 dark:text-emerald-400" },
+            { label: "NCMs incorretos", value: summary.ncmsIncorretos, filter: "DIVERGENTES", cls: "text-amber-600 dark:text-amber-400" },
+            { label: "NCMs ausentes", value: summary.ncmsAusentes, filter: "AUSENTES", cls: "text-destructive" },
+            { label: "Correções identificadas", value: summary.correcoesIdentificadas, filter: "CORRECAO_SEGURA", cls: "text-primary" },
+            { label: "Correções realizadas", value: summary.correcoesRealizadas, filter: "CORRIGIDOS", cls: "text-emerald-600 dark:text-emerald-400" },
+            { label: "Pendências de revisão", value: summary.pendenciasRevisao, filter: "REVISAO_NECESSARIA", cls: "text-amber-600 dark:text-amber-400" },
+            { label: "Produtos bloqueados", value: summary.produtosBloqueados, filter: "BLOQUEADO", cls: "text-destructive" },
+            { label: "Liberados para IBS/CBS", value: summary.produtosLiberadosIbsCbs, filter: "LIBERADOS", cls: "text-emerald-600 dark:text-emerald-400" },
+          ].map((kpi) => {
+            const isActiveFilter = kpi.filter !== "TODOS" && statusFilter === kpi.filter;
+            return (
+              <button
+                key={kpi.label}
+                type="button"
+                onClick={() => {
+                  setRecentlyCorrectedIds([]);
+                  setStatusFilter(kpi.filter);
+                  setPage(1);
+                }}
+                className={`rounded-lg border bg-card px-3 py-2 text-left transition-colors hover:border-primary/60 ${
+                  isActiveFilter ? "border-primary bg-primary/5 ring-1 ring-primary/40" : ""
+                }`}
+              >
+                <p className="truncate text-[11px] text-muted-foreground">{kpi.label}</p>
+                <p className={`mt-0.5 font-mono text-lg font-bold tabular-nums ${kpi.cls}`}>
+                  {kpi.value.toLocaleString("pt-BR")}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
-          {/* Relatório da Última Aplicação */}
-          {lastApplyReport && (
-            <div className="space-y-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold">
-                  Relatório de Execução: {lastApplyReport.succeeded} corrigido(s), {lastApplyReport.failed} falha(s)
-                  {lastApplyReport.ibsCbsUpdated > 0 ? `, ${lastApplyReport.ibsCbsUpdated} IBS/CBS atualizado(s)` : ""}
-                  {lastApplyReport.ibsCbsPendingApproval > 0 ? `, ${lastApplyReport.ibsCbsPendingApproval} grade(s) pendente(s) de revisão` : ""}
+      {/* Central de Ações organizada por etapa do fluxo (3 blocos claros) */}
+      <div className="grid gap-3 lg:grid-cols-3">
+        {/* Etapa 1: Diagnóstico e Pesquisa */}
+        <Card className="flex flex-col">
+          <CardHeader className="pb-2 pt-3.5">
+            <CardTitle className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-foreground">
+              <span className="inline-flex size-5 items-center justify-center rounded-full bg-primary/15 font-mono text-[11px] text-primary">
+                1
+              </span>
+              Diagnóstico e Pesquisa
+            </CardTitle>
+            <CardDescription className="text-[11px]">
+              Sincroniza a tabela oficial Siscomex e identifica divergências de NCM.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-1 flex-col gap-2 pt-0">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              <Button
+                type="button"
+                size="sm"
+                className="justify-start"
+                disabled={isJobRunning}
+                onClick={() => void handleAnalyzeAll()}
+              >
+                {isJobRunning ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : <Play className="size-3.5 shrink-0" />}
+                <span className="truncate">Analisar todos</span>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="justify-start"
+                disabled={syncingNcm || isJobRunning}
+                onClick={() => void handleSyncOfficialNcm()}
+              >
+                <RefreshCw className={`size-3.5 shrink-0 ${syncingNcm ? "animate-spin" : ""}`} />
+                <span className="truncate">Atualizar tabela NCM</span>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="justify-start"
+                disabled={isJobRunning || selectedIds.length === 0}
+                onClick={() => void handleAnalyzeSelected()}
+              >
+                <Search className="size-3.5 shrink-0" />
+                <span className="truncate">Analisar selecionados ({selectedIds.length})</span>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="justify-start"
+                disabled={selectedIds.length !== 1 || Boolean(researchingId)}
+                onClick={() => {
+                  if (selectedIds[0]) void handleResearchProduct(selectedIds[0]);
+                }}
+              >
+                <Sparkles className="size-3.5 shrink-0" />
+                <span className="truncate">Pesquisar NCM correto</span>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Etapa 2: Aprovação e Gravação no ANSG */}
+        <Card className="flex flex-col border-primary/25">
+          <CardHeader className="pb-2 pt-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-foreground">
+                <span className="inline-flex size-5 items-center justify-center rounded-full bg-emerald-600/15 font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
+                  2
                 </span>
-                <Button size="sm" variant="ghost" onClick={() => setLastApplyReport(null)}>
-                  Fechar
-                </Button>
-              </div>
-              <div className="max-h-40 space-y-1 overflow-auto font-mono text-[11px]">
-                {lastApplyReport.results.map((r) => (
-                  <div key={`${r.productId}-${r.targetNcm || r.afterNcm}`} className={r.ok ? "text-emerald-700 dark:text-emerald-300" : "text-destructive"}>
-                    Prod {r.productId}: {r.ok ? r.message : r.error}
-                    {r.postIbsCbs?.elegivel ? ` | Novo IBS/CBS: CST ${r.postIbsCbs.cst} / ${r.postIbsCbs.cClassTrib}` : ""}
-                    {r.ibsCbsExecution ? ` (${r.ibsCbsExecution.message})` : ""}
+                Aprovação e Gravação (ANSG)
+              </CardTitle>
+              <span className="font-mono text-[10px] text-muted-foreground">
+                {selectedIds.length} sel. · {approvedIds.length} aprov.
+              </span>
+            </div>
+            <CardDescription className="text-[11px]">
+              Ações aplicadas aos produtos marcados na tabela abaixo.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-1 flex-col gap-2 pt-0">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="justify-start"
+                disabled={selectedIds.length === 0}
+                onClick={handleApproveSelected}
+              >
+                <CheckCircle2 className="size-3.5 shrink-0" />
+                <span className="truncate">Aprovar selecionados ({approvedIds.length})</span>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="justify-start"
+                disabled={!canApplyNow || isJobRunning || selectedIds.length !== 1}
+                onClick={() => {
+                  const it = items.find((x) => x.productId === selectedIds[0]);
+                  if (it) void handleIndividualCorrect(it, false);
+                }}
+              >
+                <ShieldCheck className="size-3.5 shrink-0" />
+                <span className="truncate">Corrigir individual</span>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="justify-start"
+                disabled={!canApplyNow || isJobRunning || (approvedIds.length === 0 && selectedIds.length === 0)}
+                onClick={() => void handleMassCorrect(false)}
+              >
+                <Layers className="size-3.5 shrink-0" />
+                <span className="truncate">Corrigir NCM em massa</span>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                className="justify-start"
+                disabled={!canApplyNow || isJobRunning || (approvedIds.length === 0 && selectedIds.length === 0)}
+                onClick={() => void handleMassCorrect(true)}
+              >
+                <Sparkles className="size-3.5 shrink-0" />
+                <span className="truncate">Corrigir NCM + IBS/CBS</span>
+              </Button>
+            </div>
+
+            <label className="mt-auto inline-flex items-start gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={allowCreateMissingNcm}
+                onChange={(e) => setAllowCreateMissingNcm(e.target.checked)}
+              />
+              <span>
+                Cadastrar em <code>tb_ncm</code> (via <code>g_id_ncm</code> + <code>tb_genero</code>) se o NCM oficial não existir no ANSG
+              </span>
+            </label>
+          </CardContent>
+        </Card>
+
+        {/* Etapa 3: Revisão, Relatórios e Segurança */}
+        <Card className="flex flex-col">
+          <CardHeader className="pb-2 pt-3.5">
+            <CardTitle className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-foreground">
+              <span className="inline-flex size-5 items-center justify-center rounded-full bg-muted font-mono text-[11px] text-foreground">
+                3
+              </span>
+              Revisão, Relatórios e Backups
+            </CardTitle>
+            <CardDescription className="text-[11px]">
+              Consulta de pendências, exportação, histórico e restauração segura.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-1 flex-col gap-2 pt-0">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              <Button
+                type="button"
+                size="sm"
+                variant={statusFilter === "PENDENCIAS" ? "default" : "outline"}
+                className="justify-start"
+                onClick={() => {
+                  setRecentlyCorrectedIds([]);
+                  setStatusFilter("PENDENCIAS");
+                  setPage(1);
+                }}
+              >
+                <AlertTriangle className="size-3.5 shrink-0" />
+                <span className="truncate">Pendências ({summary.pendenciasRevisao + summary.produtosBloqueados})</span>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="justify-start"
+                disabled={!analysis}
+                onClick={() => window.open(localApi.getNcmCorrectionExportUrl("csv"), "_blank", "noopener,noreferrer")}
+              >
+                <Download className="size-3.5 shrink-0" />
+                <span className="truncate">Exportar relatório</span>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="justify-start"
+                onClick={() => onNavigate("historico-reversao")}
+              >
+                <History className="size-3.5 shrink-0" />
+                <span className="truncate">Histórico de alterações</span>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant={showRestorePanel ? "secondary" : "outline"}
+                className="justify-start"
+                onClick={() => setShowRestorePanel((v) => !v)}
+              >
+                <RotateCcw className="size-3.5 shrink-0" />
+                <span className="truncate">Restaurar atualização</span>
+              </Button>
+            </div>
+
+            {isJobRunning && (
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                className="mt-auto w-full"
+                onClick={() => void handleCancelJob()}
+              >
+                <XCircle className="size-3.5" />
+                Cancelar processamento em andamento
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Barra de Progresso Real e Relatório de Execução (exibidos somente quando ativos) */}
+      {(activeJob || lastApplyReport) && (
+        <Card>
+          <CardContent className="space-y-3 pt-4">
+            {activeJob && (
+              <div className="space-y-1.5 rounded-md border bg-muted/30 p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">{activeJob.stage}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono tabular-nums">
+                      {activeJob.processed.toLocaleString("pt-BR")} / {activeJob.total.toLocaleString("pt-BR")} · {activeJob.percent}%
+                      {"succeeded" in activeJob ? ` · ${activeJob.succeeded} ok · ${activeJob.failed} falha(s)` : ""}
+                    </span>
+                    {isJobRunning && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        className="h-6 px-2 text-[11px]"
+                        onClick={() => void handleCancelJob()}
+                      >
+                        <XCircle className="size-3" /> Cancelar
+                      </Button>
+                    )}
                   </div>
-                ))}
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      activeJob.status === "failed"
+                        ? "bg-destructive"
+                        : activeJob.status === "completed"
+                          ? "bg-emerald-600"
+                          : "bg-primary"
+                    }`}
+                    style={{ width: `${activeJob.percent}%` }}
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">{activeJob.detail}</p>
               </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+            )}
+
+            {lastApplyReport && (
+              <div className="space-y-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">
+                    Relatório de Execução: {lastApplyReport.succeeded} corrigido(s), {lastApplyReport.failed} falha(s)
+                    {lastApplyReport.ibsCbsUpdated > 0 ? `, ${lastApplyReport.ibsCbsUpdated} IBS/CBS atualizado(s)` : ""}
+                    {lastApplyReport.ibsCbsPendingApproval > 0 ? `, ${lastApplyReport.ibsCbsPendingApproval} grade(s) pendente(s) de revisão` : ""}
+                  </span>
+                  <Button size="sm" variant="ghost" onClick={() => setLastApplyReport(null)}>
+                    Fechar
+                  </Button>
+                </div>
+                <div className="max-h-40 space-y-1 overflow-auto font-mono text-[11px]">
+                  {lastApplyReport.results.map((r) => (
+                    <div key={`${r.productId}-${r.targetNcm || r.afterNcm}`} className={r.ok ? "text-emerald-700 dark:text-emerald-300" : "text-destructive"}>
+                      Prod {r.productId}: {r.ok ? r.message : r.error}
+                      {r.postIbsCbs?.elegivel ? ` | Novo IBS/CBS: CST ${r.postIbsCbs.cst} / ${r.postIbsCbs.cClassTrib}` : ""}
+                      {r.ibsCbsExecution ? ` (${r.ibsCbsExecution.message})` : ""}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Painel de Restauração Rápida */}
       {showRestorePanel && (
@@ -847,11 +1000,29 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
 
       {/* Filtros + Tabela Completa de 14 Colunas */}
       <Card>
-        <CardHeader className="pb-3">
+        <CardHeader className="space-y-2.5 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-sm">Produtos analisados no ANSG</CardTitle>
+              <CardDescription className="text-[11px]">
+                Marque os itens desejados para usar os botões da Etapa 2 (Aprovação e Gravação) ou corrija diretamente na linha.
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              {selectedIds.length > 0 && (
+                <Badge variant="secondary" className="font-mono">
+                  {selectedIds.length} selecionado(s)
+                </Badge>
+              )}
+              <span className="font-mono text-muted-foreground tabular-nums">
+                {filteredItems.length.toLocaleString("pt-BR")} exibido(s)
+              </span>
+            </div>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
               aria-label="Filtrar por categoria"
-              className="h-9 rounded-md border border-input bg-background px-2.5 text-xs"
+              className="h-8 rounded-md border border-input bg-background px-2.5 text-xs"
               value={categoryFilter}
               onChange={(e) => {
                 setCategoryFilter(e.target.value);
@@ -867,7 +1038,7 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
 
             <select
               aria-label="Filtrar por situação"
-              className="h-9 rounded-md border border-input bg-background px-2.5 text-xs"
+              className="h-8 rounded-md border border-input bg-background px-2.5 text-xs"
               value={statusFilter}
               onChange={(e) => {
                 setRecentlyCorrectedIds([]);
@@ -888,7 +1059,7 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
             </select>
 
             <input
-              className="h-9 w-36 rounded-md border border-input bg-background px-2.5 font-mono text-xs"
+              className="h-8 w-36 rounded-md border border-input bg-background px-2.5 font-mono text-xs"
               value={ncmFilter}
               onChange={(e) => {
                 setNcmFilter(e.target.value);
@@ -898,7 +1069,7 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
             />
 
             <input
-              className="h-9 min-w-[200px] flex-1 rounded-md border border-input bg-background px-3 text-xs"
+              className="h-8 min-w-[200px] flex-1 rounded-md border border-input bg-background px-3 text-xs"
               value={descFilter}
               onChange={(e) => {
                 setDescFilter(e.target.value);
@@ -906,10 +1077,6 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
               }}
               placeholder="Filtrar por código, EAN ou descrição..."
             />
-
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {filteredItems.length.toLocaleString("pt-BR")} exibido(s)
-            </span>
           </div>
         </CardHeader>
 
@@ -926,19 +1093,19 @@ export function NcmCorrectionView({ onNavigate }: { onNavigate: (id: ModuleId) =
                       onChange={toggleSelectPage}
                     />
                   </th>
-                  <th className="px-2 py-2.5">Código</th>
-                  <th className="px-2 py-2.5">EAN/GTIN</th>
-                  <th className="min-w-[200px] px-2 py-2.5">Descrição</th>
-                  <th className="px-2 py-2.5">NCM atual</th>
-                  <th className="px-2 py-2.5">NCM sugerido</th>
-                  <th className="min-w-[180px] px-2 py-2.5">Descrição oficial do novo NCM</th>
-                  <th className="px-2 py-2.5">CST atual</th>
-                  <th className="px-2 py-2.5">CST sug.</th>
-                  <th className="px-2 py-2.5">cClassTrib atual</th>
-                  <th className="px-2 py-2.5">cClassTrib sug.</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">Código</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">EAN/GTIN</th>
+                  <th className="min-w-[220px] px-2 py-2.5">Descrição</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">NCM atual</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">NCM sugerido</th>
+                  <th className="min-w-[180px] px-2 py-2.5">Descrição oficial NCM</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">CST atual</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">CST sug.</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">cClassTrib atual</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">cClassTrib sug.</th>
                   <th className="min-w-[180px] px-2 py-2.5">Fundamentação legal</th>
-                  <th className="px-2 py-2.5">Situação</th>
-                  <th className="px-2 py-2.5 text-right">Ações</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">Situação</th>
+                  <th className="whitespace-nowrap px-2 py-2.5 text-right">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
