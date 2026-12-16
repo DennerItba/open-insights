@@ -190,6 +190,9 @@ export function FiscalManagerApp() {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [inAppJob, setInAppJob] = useState<InAppUpdateJob | null>(null);
+  const [showExitModal, setShowExitModal] = useState(false);
+  const [exitingApp, setExitingApp] = useState(false);
+  const [appExited, setAppExited] = useState(false);
 
   const isAdminUser = authMeQuery.data?.user?.role === "administrador";
   const canTriggerInAppUpdate =
@@ -477,6 +480,27 @@ export function FiscalManagerApp() {
     );
   }
 
+  if (appExited) {
+    return (
+      <div className="pwa-safe-top pwa-safe-bottom pwa-safe-x flex min-h-dvh w-full items-center justify-center bg-sidebar px-4 py-8 text-sidebar-foreground">
+        <div className="w-full max-w-md space-y-5 rounded-2xl border border-sidebar-border bg-card p-6 text-center text-card-foreground shadow-2xl">
+          <div className="mx-auto flex size-16 items-center justify-center rounded-full border border-border bg-sidebar p-2 shadow-sm">
+            <img src="/branding/wdtech-logo-v2.png" alt="Logo WDTECH" className="size-12 object-contain" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="font-display text-lg font-bold tracking-tight">WDTECH Fiscal Manager encerrado</h1>
+            <p className="text-xs text-muted-foreground">
+              O servidor local foi finalizado com segurança. Você já pode fechar esta janela.
+            </p>
+          </div>
+          <Button type="button" className="w-full" onClick={() => window.close()}>
+            Fechar janela
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   const writeActive = Boolean(healthQuery.data?.ansgWriteEnabled);
 
   return (
@@ -604,26 +628,12 @@ export function FiscalManagerApp() {
           </button>
           <button
             type="button"
-            onClick={async () => {
+            onClick={() => {
               if (!confirmLeaveIfNeeded()) return;
               setMobileMenuOpen(false);
-              if (authMeQuery.data?.authenticated) {
-                await localApi.logout();
-                await queryClient.invalidateQueries();
-                return;
-              }
-              if (!authMeQuery.data?.isRemoteRequest) {
-                if (!window.confirm("Deseja sair e encerrar o WDTECH Fiscal Manager?")) return;
-                try {
-                  await localApi.exitLocalApp();
-                  toast.success("Aplicativo encerrado com segurança. Você já pode fechar esta janela.");
-                  window.setTimeout(() => window.close(), 350);
-                } catch (err) {
-                  toast.error(err instanceof Error ? err.message : "Não foi possível encerrar o aplicativo.");
-                }
-              }
+              setShowExitModal(true);
             }}
-            title={authMeQuery.data?.authenticated ? "Sair da conta" : "Sair do aplicativo"}
+            title={authMeQuery.data?.isRemoteRequest ? "Sair da conta" : "Sair e fechar o aplicativo"}
             className={`flex w-full items-center gap-1.5 rounded-md border border-sidebar-border/80 px-2 py-1.5 text-[11px] font-medium text-sidebar-foreground/85 transition-colors hover:border-destructive/50 hover:bg-destructive/20 hover:text-white ${
               collapsed ? "justify-center px-1" : "justify-start"
             }`}
@@ -865,6 +875,117 @@ export function FiscalManagerApp() {
           {renderContent()}
         </main>
       </div>
+
+      {showExitModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="wdtech-exit-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() => {
+            if (!exitingApp) setShowExitModal(false);
+          }}
+        >
+          <div
+            className="w-full max-w-sm overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 border-b bg-sidebar px-5 py-4 text-white">
+              <img
+                src="/branding/wdtech-logo-v2.png"
+                alt="Logo WDTECH"
+                className="size-10 shrink-0 rounded-full object-contain"
+              />
+              <div className="min-w-0">
+                <h2 id="wdtech-exit-dialog-title" className="font-display text-sm font-bold tracking-tight">
+                  Sair do WDTECH Fiscal Manager
+                </h2>
+                <p className="text-[11px] text-white/75">Inteligência Tributária Nacional</p>
+              </div>
+            </div>
+
+            <div className="space-y-4 p-5">
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {authMeQuery.data?.isRemoteRequest
+                  ? "Deseja encerrar sua sessão atual e voltar para a tela de login?"
+                  : "Deseja encerrar o WDTECH Fiscal Manager com segurança e fechar o sistema?"}
+              </p>
+
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={exitingApp}
+                  onClick={() => setShowExitModal(false)}
+                >
+                  Cancelar
+                </Button>
+
+                {!authMeQuery.data?.isRemoteRequest && authMeQuery.data?.authenticated && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={exitingApp}
+                    onClick={async () => {
+                      setExitingApp(true);
+                      try {
+                        await localApi.logout();
+                        setShowExitModal(false);
+                        await queryClient.invalidateQueries();
+                      } finally {
+                        setExitingApp(false);
+                      }
+                    }}
+                  >
+                    Trocar usuário
+                  </Button>
+                )}
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={exitingApp}
+                  className="gap-1.5"
+                  onClick={async () => {
+                    setExitingApp(true);
+                    try {
+                      if (authMeQuery.data?.isRemoteRequest) {
+                        await localApi.logout();
+                        setShowExitModal(false);
+                        await queryClient.invalidateQueries();
+                        return;
+                      }
+                      await localApi.exitLocalApp();
+                      setShowExitModal(false);
+                      setAppExited(true);
+                      window.close();
+                      window.setTimeout(() => window.close(), 250);
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Não foi possível encerrar o aplicativo.");
+                    } finally {
+                      setExitingApp(false);
+                    }
+                  }}
+                >
+                  {exitingApp ? (
+                    <RefreshCw className="size-3.5 animate-spin" />
+                  ) : (
+                    <LogOut className="size-3.5" />
+                  )}
+                  {exitingApp
+                    ? "Encerrando..."
+                    : authMeQuery.data?.isRemoteRequest
+                      ? "Sair da conta"
+                      : "Sair e fechar"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

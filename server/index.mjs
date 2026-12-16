@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import http from "node:http";
 import { extname, join, normalize } from "node:path";
@@ -676,11 +676,24 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           return sendJson(res, 403, { error: "Encerramento do servidor permitido apenas no computador local." });
         }
         sendJson(res, 200, { ok: true, message: "Aplicativo encerrado com segurança." });
+        if (process.platform === "win32") {
+          try {
+            const psCmd = "Get-Process msedge,chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*WDTECH Fiscal Manager*' } | ForEach-Object { [void]$_.CloseMainWindow() }";
+            const child = spawn("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", psCmd], {
+              detached: true,
+              stdio: "ignore",
+              windowsHide: true,
+            });
+            child.unref();
+          } catch {
+            // Melhor esforço para fechar janela --app no Windows
+          }
+        }
         setTimeout(() => {
           if (typeof server.requestExit === "function") {
             server.requestExit();
           }
-        }, 250).unref();
+        }, 350).unref();
         return;
       }
 
