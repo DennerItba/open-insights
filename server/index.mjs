@@ -109,7 +109,7 @@ import { buildReportMeta, generateCsvReport, generateExcelXmlReport, generatePri
 import { getRtcCatalogStatus, importRtcCatalog, listRtcVersions, loadLocalRtcCatalog, syncOfficialRtcFromRfb } from "./rtc-catalog.mjs";
 import { simulateReformaTax } from "./simulator.mjs";
 import { getOfficialSourcesStatus } from "./sources.mjs";
-import { appendAuditLog, getDataDir, loadConfig, loadSession, readAuditLogs, saveConfig, saveSession } from "./store.mjs";
+import { appendAuditLog, getDataDir, loadConfig, loadSession, readAuditLogs, ROLE_PERMISSIONS, saveConfig, saveSession } from "./store.mjs";
 import {
   cancelUpdateRun,
   getUpdateRun,
@@ -327,9 +327,25 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
     }
 
-    const authSess = sessionManager.getSessionFromRequest(req);
+    const rawAuthSess = sessionManager.getSessionFromRequest(req);
     const extCheck = await canAllowExternalAccess(dataDir);
     const bootStatus = await getAuthBootstrapStatus(dataDir);
+    const localNoAuthAllowed =
+      directLocal && !remoteCfg.requireAuth && !bootStatus.needsBootstrap && !bootStatus.hasPendingPasswordChange;
+    const authSess =
+      rawAuthSess ||
+      (localNoAuthAllowed
+        ? {
+            ...(await loadSession(dataDir)),
+            userId: "local-admin",
+            username: "admin",
+            role: "administrador",
+            roleLabel: ROLE_PERMISSIONS.administrador.label,
+            permissions: { ...ROLE_PERMISSIONS.administrador },
+            mustChangePassword: false,
+            localNoAuth: true,
+          }
+        : null);
     const isPublicApi =
       pathname === "/api/auth/me" ||
       pathname === "/api/auth/login" ||
@@ -346,6 +362,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
     }
 
     // Exige sessão autenticada individual para qualquer requisição remota (rede local ou túnel HTTPS externo)
+    // e para acesso local quando "Exigir autenticação local" estiver ativado.
     if (pathname.startsWith("/api/") && !isPublicApi && !authSess && (!directLocal || !bootStatus.needsBootstrap)) {
       return sendJson(res, bootStatus.hasPendingPasswordChange ? 403 : 401, { error: "Autenticação obrigatória. Faça login com seu usuário e senha.", authRequired: true });
     }
@@ -368,7 +385,7 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       if (pathname === "/api/auth/me" && method === "GET") {
         const boot = await getAuthBootstrapStatus(dataDir);
         return sendJson(res, 200, {
-          authenticated: Boolean(authSess),
+          authenticated: Boolean(rawAuthSess),
           requireAuth: Boolean(remoteCfg.requireAuth || !directLocal),
           needsBootstrap: boot.needsBootstrap,
           hasPendingPasswordChange: boot.hasPendingPasswordChange,

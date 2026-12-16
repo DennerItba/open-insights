@@ -206,6 +206,21 @@ test("Bloqueio de acesso externo enquanto senha padrão estiver ativa, troca obr
     }
     const localAnonymous = await fetch(baseUrl + "/api/config");
     assert.equal(localAnonymous.status, 401);
+
+    // Ao desativar autenticação local (requireAuth=false), o localhost acessa sem 401,
+    // mas o acesso remoto (túnel/LAN) continua estritamente exigindo login (401).
+    const disableLocalAuth = await fetch(`${baseUrl}/api/remote-access/config`, {
+      method: "POST",
+      headers: { cookie: cookieRemote, "content-type": "application/json" },
+      body: JSON.stringify({ requireAuth: false }),
+    });
+    assert.equal(disableLocalAuth.status, 200);
+    const localWithAuthDisabled = await fetch(baseUrl + "/api/config");
+    assert.equal(localWithAuthDisabled.status, 200);
+    const remoteStillRequiresAuth = await fetch(baseUrl + "/api/config", {
+      headers: { "cf-connecting-ip": "203.0.113.10" },
+    });
+    assert.equal(remoteStillRequiresAuth.status, 401);
     // Sem conexão real, a simulação não pode fabricar o estado atual do produto.
     const noDatabase = await fetch(baseUrl + "/api/proposals/11111111-1111-4111-8111-111111111111/simulate", {
       method: "POST", headers: { cookie: cookieRemote, "content-type": "application/json" }, body: "{}",
