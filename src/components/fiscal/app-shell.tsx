@@ -480,7 +480,7 @@ export function FiscalManagerApp() {
   const writeActive = Boolean(healthQuery.data?.ansgWriteEnabled);
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
+    <div className="flex min-h-dvh w-full max-w-full overflow-x-clip bg-background text-foreground">
       {mobileMenuOpen && (
         <div
           className="fixed inset-0 z-30 bg-black/50 lg:hidden"
@@ -491,7 +491,7 @@ export function FiscalManagerApp() {
 
       {/* Barra lateral super enxuta — 5 telas essenciais */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex h-screen shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-all duration-200 lg:sticky lg:top-0 lg:translate-x-0 ${
+        className={`pwa-safe-top pwa-safe-bottom fixed inset-y-0 left-0 z-40 flex h-dvh max-w-[85vw] shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-all duration-200 lg:sticky lg:top-0 lg:max-w-none lg:translate-x-0 ${
           mobileMenuOpen ? "w-64 translate-x-0" : "-translate-x-full lg:translate-x-0"
         } ${collapsed ? "lg:w-[72px]" : "lg:w-64"}`}
       >
@@ -609,9 +609,16 @@ export function FiscalManagerApp() {
       </aside>
 
       {/* Área principal */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b bg-card/95 px-4 py-3 backdrop-blur sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex min-w-0 max-w-full flex-1 flex-col overflow-x-clip">
+        <header
+          className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b bg-card/95 px-3 pb-2.5 backdrop-blur sm:px-6 sm:pb-3"
+          style={{
+            paddingTop: "max(0.65rem, env(safe-area-inset-top, 0px))",
+            paddingLeft: "max(0.75rem, env(safe-area-inset-left, 0px))",
+            paddingRight: "max(0.75rem, env(safe-area-inset-right, 0px))",
+          }}
+        >
+          <div className="flex min-w-0 items-center gap-2">
             <Button
               type="button"
               variant="outline"
@@ -627,7 +634,7 @@ export function FiscalManagerApp() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-9 shrink-0 gap-1.5 px-2.5"
+                className="h-9 shrink-0 gap-1.5 px-2 sm:px-2.5"
                 onClick={() => {
                   setMobileMenuOpen(false);
                   goBack();
@@ -635,35 +642,35 @@ export function FiscalManagerApp() {
                 aria-label="Voltar à tela anterior"
               >
                 <ArrowLeft className="size-4" />
-                <span>Voltar</span>
+                <span className="hidden sm:inline">Voltar</span>
               </Button>
             )}
             <div className="min-w-0">
-              <h1 className="truncate font-display text-base font-bold tracking-tight sm:text-lg">{activePrimary.label}</h1>
+              <h1 className="truncate font-display text-sm font-bold tracking-tight sm:text-lg">{activePrimary.label}</h1>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => setActiveId("configuracoes")}
-              className="inline-flex items-center gap-2.5 rounded-lg border bg-background px-3 py-1.5 text-left transition-colors hover:bg-accent"
+              className="inline-flex max-w-full items-center gap-1.5 rounded-lg border bg-background px-2.5 py-1.5 text-left transition-colors hover:bg-accent sm:gap-2.5 sm:px-3"
               title="Abrir Configurações"
             >
               {healthQuery.data?.connected ? (
                 <>
-                  <span className="max-w-[220px] truncate text-xs font-semibold text-foreground">
+                  <span className="max-w-[120px] truncate text-xs font-semibold text-foreground sm:max-w-[220px]">
                     {healthQuery.data.companyRazaoSocial || healthQuery.data.companyName}
                   </span>
                   <span
-                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium sm:px-2 sm:text-[11px] ${
                       writeActive
                         ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
                         : "bg-muted text-muted-foreground"
                     }`}
                   >
                     {writeActive ? <ShieldCheck className="size-3" /> : <Lock className="size-3" />}
-                    {writeActive ? "Escrita ativa" : "Somente leitura"}
+                    <span className="hidden sm:inline">{writeActive ? "Escrita ativa" : "Somente leitura"}</span>
                   </span>
                 </>
               ) : (
@@ -800,7 +807,12 @@ export function FiscalManagerApp() {
 
         <main
           ref={mainRef}
-          className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6"
+          className="mx-auto w-full min-w-0 max-w-7xl flex-1 overflow-x-clip px-3 py-4 sm:p-6"
+          style={{
+            paddingBottom: "max(1.5rem, env(safe-area-inset-bottom, 0px))",
+            paddingLeft: "max(0.75rem, env(safe-area-inset-left, 0px))",
+            paddingRight: "max(0.75rem, env(safe-area-inset-right, 0px))",
+          }}
           onInput={(e) => {
             if (!FORM_PROTECTED_MODULES.has(activeId)) return;
             const target = e.target as HTMLElement | null;

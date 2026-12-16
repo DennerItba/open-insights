@@ -85,7 +85,10 @@ export function LoginScreen({ mode, usernameHint = "admin", onSuccess }: LoginSc
   }
 
   return (
-    <div lang="pt-BR" className="flex min-h-screen items-center justify-center bg-sidebar px-4 py-8">
+    <div
+      lang="pt-BR"
+      className="pwa-safe-top pwa-safe-bottom pwa-safe-x flex min-h-dvh w-full items-center justify-center bg-sidebar px-4 py-8"
+    >
       <Card className="w-full max-w-md border-border/60 shadow-2xl">
         <CardHeader className="items-center space-y-3 text-center">
           <img
