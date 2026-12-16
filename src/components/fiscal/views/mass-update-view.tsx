@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Database, History, Layers, Loader2, Lock, Play, RefreshCw, ShieldAlert, Sparkles, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Database, History, Layers, Loader2, Lock, Play, RefreshCw, ShieldAlert, Sparkles, Tag, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -210,19 +210,30 @@ export function MassUpdateView({
       )}
 
       {tab === "nereus" && (
-        <Card>
-          <CardHeader>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Layers className="size-4 text-primary" />
-                  Regras IBS/CBS no Nereus (EAN · NCM · CST)
-                </CardTitle>
-                <CardDescription>
-                  Classifica os produtos ativos da empresa e grava em <code>fs_config_trib</code> (abas NCM e Produto do Nereus).
-                </CardDescription>
-              </div>
+        <div className="space-y-4">
+          {/* Cabeçalho no padrão Correção de NCM */}
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-lg font-bold tracking-tight">
+                <Layers className="size-5 text-primary" />
+                Atualização Tributária Nereus (IBS/CBS)
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Classifica os produtos ativos da empresa por regime tributário, valida na RFB e grava em <code>fs_config_trib</code> (abas NCM e Produto do Nereus).
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {regimePolicy && (
+                <>
+                  <Badge variant="default">{regimePolicy.regimeLabel}</Badge>
+                  <Badge variant="outline">{regimePolicy.origem}</Badge>
+                  <Badge variant="secondary" className="font-mono text-[11px]">
+                    Vigência {regimePolicy.referenceDate.slice(0, 4)}
+                  </Badge>
+                </>
+              )}
               <Button
+                type="button"
                 size="sm"
                 variant="outline"
                 disabled={nereusConfigQuery.isFetching}
@@ -232,271 +243,372 @@ export function MassUpdateView({
                 Atualizar
               </Button>
             </div>
-          </CardHeader>
-          <CardContent className="space-y-5">
-            {nereusData && (
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-md border p-3">
-                  <p className="text-xs text-muted-foreground">Produtos ativos</p>
-                  <p className="font-mono text-xl font-bold">{nereusData.resumo.totalAtivos.toLocaleString("pt-BR")}</p>
-                </div>
-                <div className="rounded-md border p-3">
-                  <p className="text-xs text-muted-foreground">Regras no Nereus</p>
-                  <p className="font-mono text-xl font-bold">{nereusData.total}</p>
-                </div>
-                <div className="rounded-md border p-3">
-                  <p className="text-xs text-muted-foreground">Produtos cobertos</p>
-                  <p className="font-mono text-xl font-bold text-primary">
-                    {nereusData.resumo.cobertosConfigTrib.toLocaleString("pt-BR")}
-                  </p>
-                </div>
-                <div className="rounded-md border p-3">
-                  <p className="text-xs text-muted-foreground">Grades com IBS/CBS</p>
-                  <p className="font-mono text-xl font-bold">
-                    {nereusData.resumo.gradesComIbsCbs.toLocaleString("pt-BR")} / {nereusData.resumo.gradesLinhasAtivas.toLocaleString("pt-BR")}
-                  </p>
-                </div>
-              </div>
-            )}
+          </div>
 
-            {regimePolicy && (
-              <div className="space-y-1.5 rounded-lg border border-primary/30 bg-primary/5 p-3.5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-foreground">Regime tributário da empresa:</span>
-                    <Badge variant="default">{regimePolicy.regimeLabel}</Badge>
-                    <Badge variant="outline">{regimePolicy.origem}</Badge>
-                  </div>
-                  <Badge variant="secondary" className="font-mono text-[11px]">
-                    Vigência {regimePolicy.referenceDate.slice(0, 4)}
-                  </Badge>
-                </div>
-                <p className="font-medium text-foreground">{regimePolicy.estrategiaLabel}</p>
-                <p className="text-muted-foreground">{regimePolicy.explicacao}</p>
-                <p className="text-[11px] text-muted-foreground">
-                  <strong>Base legal:</strong> {regimePolicy.fundamentoLegal}
+          {/* Indicadores compactos (padrão Correção de NCM) */}
+          {nereusData && (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="rounded-lg border bg-card px-3 py-2">
+                <p className="truncate text-[11px] text-muted-foreground">Produtos ativos</p>
+                <p className="mt-0.5 font-mono text-lg font-bold tabular-nums">
+                  {nereusData.resumo.totalAtivos.toLocaleString("pt-BR")}
                 </p>
               </div>
-            )}
-
-            <div className="flex flex-wrap items-center gap-4 rounded-md border bg-muted/20 p-3 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold">Vigência:</span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={vigenciaNereus < "2027-01-01" ? "default" : "outline"}
-                  onClick={() => {
-                    setVigenciaNereus(new Date().toISOString().slice(0, 10));
-                    setNereusPreview(null);
-                  }}
-                >
-                  2026 (Ano-teste)
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={vigenciaNereus >= "2027-01-01" ? "default" : "outline"}
-                  onClick={() => {
-                    setVigenciaNereus("2027-01-01");
-                    setNereusPreview(null);
-                  }}
-                >
-                  2027+ (Vigência efetiva)
-                </Button>
+              <div className="rounded-lg border bg-card px-3 py-2">
+                <p className="truncate text-[11px] text-muted-foreground">Regras no Nereus</p>
+                <p className="mt-0.5 font-mono text-lg font-bold tabular-nums">{nereusData.total}</p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold">Vincular por:</span>
-                {(["AMBOS", "NCM", "PRODUTO"] as const).map((m) => (
+              <div className="rounded-lg border bg-card px-3 py-2">
+                <p className="truncate text-[11px] text-muted-foreground">Produtos cobertos</p>
+                <p className="mt-0.5 font-mono text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {nereusData.resumo.cobertosConfigTrib.toLocaleString("pt-BR")}
+                </p>
+              </div>
+              <div className="rounded-lg border bg-card px-3 py-2">
+                <p className="truncate text-[11px] text-muted-foreground">Grades com IBS/CBS</p>
+                <p className="mt-0.5 font-mono text-lg font-bold tabular-nums text-primary">
+                  {nereusData.resumo.gradesComIbsCbs.toLocaleString("pt-BR")} / {nereusData.resumo.gradesLinhasAtivas.toLocaleString("pt-BR")}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Central de Ações organizada em 3 blocos numerados (padrão Correção de NCM) */}
+          <div className="grid gap-3 lg:grid-cols-3">
+            {/* Etapa 1: Vigência e Regime */}
+            <Card className="flex flex-col">
+              <CardHeader className="pb-2 pt-3.5">
+                <CardTitle className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-foreground">
+                  <span className="inline-flex size-5 items-center justify-center rounded-full bg-primary/15 font-mono text-[11px] text-primary">
+                    1
+                  </span>
+                  Vigência e Regime Tributário
+                </CardTitle>
+                <CardDescription className="text-[11px]">
+                  Escolha o período fiscal aplicado às regras da empresa.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-1 flex-col gap-2.5 pt-0 text-xs">
+                <div className="grid grid-cols-2 gap-1.5">
                   <Button
-                    key={m}
                     type="button"
                     size="sm"
-                    variant={modoNereus === m ? "default" : "outline"}
+                    variant={vigenciaNereus < "2027-01-01" ? "default" : "outline"}
                     onClick={() => {
-                      setModoNereus(m);
+                      setVigenciaNereus(new Date().toISOString().slice(0, 10));
                       setNereusPreview(null);
                     }}
                   >
-                    {m === "AMBOS" ? "NCM + Produto" : m === "NCM" ? "Apenas NCM" : "Apenas Produto"}
+                    2026 (Ano-teste)
                   </Button>
-                ))}
-              </div>
-              <label className="flex items-center gap-2 font-medium">
-                <input
-                  type="checkbox"
-                  checked={validarComRfb}
-                  onChange={(e) => {
-                    setValidarComRfb(e.target.checked);
-                    setNereusPreview(null);
-                  }}
-                />
-                Validar na Calculadora RFB
-              </label>
-              <label className={`flex items-center gap-2 font-medium ${!permiteGrades ? "opacity-60" : ""}`}>
-                <input
-                  type="checkbox"
-                  disabled={!permiteGrades}
-                  checked={permiteGrades && atualizarGrades}
-                  onChange={(e) => {
-                    setAtualizarGrades(e.target.checked);
-                    setNereusPreview(null);
-                  }}
-                />
-                {permiteGrades
-                  ? "Atualizar também grades sem IBS/CBS"
-                  : "Grades protegidas (regime sem destaque fora do DAS/SIMEI)"}
-              </label>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" disabled={busyNereus !== null} onClick={() => void handleSimularNereus()}>
-                <Sparkles className="size-4" />
-                {busyNereus === "simular" ? "Analisando produtos..." : "1. Simular regras"}
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                disabled={busyNereus !== null || !canApplyNow}
-                title={!canApplyNow ? blockReasons.join(" ") || "Gravação bloqueada" : "Gravar regras IBS/CBS no ANSG"}
-                onClick={() => void handleGravarNereus()}
-              >
-                <Database className="size-4" />
-                {busyNereus === "gravar" ? "Gravando no ANSG..." : "2. Gravar no banco ANSG (Nereus)"}
-              </Button>
-            </div>
-
-            {nereusJob && (
-              <div
-                role="status"
-                aria-live="polite"
-                className={`space-y-2 rounded-lg border p-3.5 text-xs ${
-                  nereusJob.status === "completed"
-                    ? "border-emerald-500/40 bg-emerald-500/5"
-                    : nereusJob.status === "failed"
-                      ? "border-destructive/40 bg-destructive/5"
-                      : "border-primary/40 bg-primary/5"
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 font-semibold text-foreground">
-                    {nereusJob.status === "running" && <Loader2 className="size-4 animate-spin text-primary" />}
-                    {nereusJob.status === "completed" && <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />}
-                    {nereusJob.status === "failed" && <AlertTriangle className="size-4 text-destructive" />}
-                    <span>{nereusJob.stage}</span>
-                  </div>
-                  <div className="flex items-center gap-2 font-mono text-[11px]">
-                    <span className="font-bold">{nereusJob.percent}%</span>
-                    <span className="text-muted-foreground">
-                      · {(nereusJob.elapsedMs / 1000).toFixed(1).replace(".", ",")}s
-                    </span>
-                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={vigenciaNereus >= "2027-01-01" ? "default" : "outline"}
+                    onClick={() => {
+                      setVigenciaNereus("2027-01-01");
+                      setNereusPreview(null);
+                    }}
+                  >
+                    2027+ (Efetiva)
+                  </Button>
                 </div>
-                <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      nereusJob.status === "completed"
-                        ? "bg-emerald-600 dark:bg-emerald-500"
-                        : nereusJob.status === "failed"
-                          ? "bg-destructive"
-                          : "bg-primary"
-                    }`}
-                    style={{ width: `${Math.max(3, Math.min(100, nereusJob.percent))}%` }}
-                  />
-                </div>
-                {nereusJob.detail && <p className="text-muted-foreground">{nereusJob.detail}</p>}
-              </div>
-            )}
 
-            {nereusPreview && (
-              <div className="space-y-3 rounded-md border border-primary/30 bg-primary/5 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-semibold">
-                      {nereusPreview.simulacao ? "Prévia da Simulação" : "Gravação concluída no ANSG"}
+                {regimePolicy && (
+                  <div className="mt-auto space-y-1 rounded-md border border-primary/25 bg-primary/5 p-2.5 text-[11px] leading-snug">
+                    <p className="font-semibold text-foreground">{regimePolicy.estrategiaLabel}</p>
+                    <p className="text-muted-foreground">{regimePolicy.explicacao}</p>
+                    <p className="text-[10px] text-muted-foreground">
+                      <strong>Base legal:</strong> {regimePolicy.fundamentoLegal}
                     </p>
-                    <p className="text-xs text-muted-foreground">{nereusPreview.mensagem}</p>
                   </div>
-                  {nereusPreview.rfbValidacaoAtiva && (
-                    <Badge variant="default">RFB validou {nereusPreview.paresValidadosRfb} pares NCM</Badge>
-                  )}
+                )}
+              </CardContent>
+            </Card>
+
+            {/* Etapa 2: Escopo e Validação */}
+            <Card className="flex flex-col">
+              <CardHeader className="pb-2 pt-3.5">
+                <CardTitle className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-foreground">
+                  <span className="inline-flex size-5 items-center justify-center rounded-full bg-emerald-600/15 font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
+                    2
+                  </span>
+                  Escopo e Validação
+                </CardTitle>
+                <CardDescription className="text-[11px]">
+                  Define como as regras serão vinculadas em <code>fs_config_trib</code>.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-1 flex-col gap-2 pt-0 text-xs">
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(["AMBOS", "NCM", "PRODUTO"] as const).map((m) => (
+                    <Button
+                      key={m}
+                      type="button"
+                      size="sm"
+                      variant={modoNereus === m ? "default" : "outline"}
+                      className="px-2 text-[11px]"
+                      onClick={() => {
+                        setModoNereus(m);
+                        setNereusPreview(null);
+                      }}
+                    >
+                      {m === "AMBOS" ? "NCM + Prod." : m === "NCM" ? "Só NCM" : "Só Prod."}
+                    </Button>
+                  ))}
                 </div>
 
-                {(nereusPreview.bloqueadosPorNcmCount ?? 0) > 0 && (
-                  <Alert variant="destructive">
-                    <AlertTriangle className="size-4" />
-                    <AlertTitle>
-                      {nereusPreview.bloqueadosPorNcmCount} produto(s) bloqueado(s) por NCM inválido, ausente ou fora da vigência
-                    </AlertTitle>
-                    <AlertDescription className="space-y-2 text-xs">
-                      <p>
-                        Nenhum produto com NCM inválido recebeu atualização de IBS/CBS. Corrija e aprove os NCMs primeiro na tela Correção de NCM.
-                      </p>
-                      {onNavigate && (
-                        <Button type="button" size="sm" variant="outline" onClick={() => onNavigate("correcao-ncm")}>
-                          Abrir Correção de NCM
-                        </Button>
-                      )}
-                    </AlertDescription>
-                  </Alert>
+                <label className="inline-flex items-start gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5 text-[11px] leading-snug text-foreground">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={validarComRfb}
+                    onChange={(e) => {
+                      setValidarComRfb(e.target.checked);
+                      setNereusPreview(null);
+                    }}
+                  />
+                  <span>Validar pares NCM / cClassTrib na Calculadora Oficial RFB</span>
+                </label>
+
+                <label
+                  className={`mt-auto inline-flex items-start gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5 text-[11px] leading-snug ${
+                    !permiteGrades ? "text-muted-foreground opacity-70" : "text-foreground"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    disabled={!permiteGrades}
+                    checked={permiteGrades && atualizarGrades}
+                    onChange={(e) => {
+                      setAtualizarGrades(e.target.checked);
+                      setNereusPreview(null);
+                    }}
+                  />
+                  <span>
+                    {permiteGrades
+                      ? "Atualizar também grades tributárias sem IBS/CBS"
+                      : "Grades protegidas (regime sem destaque fora do DAS/SIMEI)"}
+                  </span>
+                </label>
+              </CardContent>
+            </Card>
+
+            {/* Etapa 3: Simulação e Gravação no ANSG */}
+            <Card className="flex flex-col border-primary/25">
+              <CardHeader className="pb-2 pt-3.5">
+                <CardTitle className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-foreground">
+                  <span className="inline-flex size-5 items-center justify-center rounded-full bg-muted font-mono text-[11px] text-foreground">
+                    3
+                  </span>
+                  Simulação e Gravação (ANSG)
+                </CardTitle>
+                <CardDescription className="text-[11px]">
+                  Simule primeiro para conferir o impacto e depois grave com segurança.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-1 flex-col gap-2 pt-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="w-full justify-start"
+                  disabled={busyNereus !== null}
+                  onClick={() => void handleSimularNereus()}
+                >
+                  {busyNereus === "simular" ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                  {busyNereus === "simular" ? "Analisando produtos..." : "1. Simular regras (sem gravar)"}
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  className="w-full justify-start"
+                  disabled={busyNereus !== null || !canApplyNow}
+                  title={!canApplyNow ? blockReasons.join(" ") || "Gravação bloqueada" : "Gravar regras IBS/CBS no ANSG"}
+                  onClick={() => void handleGravarNereus()}
+                >
+                  {busyNereus === "gravar" ? <Loader2 className="size-3.5 animate-spin" /> : <Database className="size-3.5" />}
+                  {busyNereus === "gravar" ? "Gravando no ANSG..." : "2. Gravar no banco ANSG (Nereus)"}
+                </Button>
+
+                {onNavigate && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="mt-auto w-full justify-start"
+                    onClick={() => onNavigate("correcao-ncm")}
+                  >
+                    <Tag className="size-3.5" />
+                    Validar / Corrigir NCM antes de gravar
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Progresso e Prévia da Simulação / Gravação (somente quando ativo) */}
+          {(nereusJob || nereusPreview) && (
+            <Card>
+              <CardContent className="space-y-3 pt-4">
+                {nereusJob && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className={`space-y-2 rounded-lg border p-3 text-xs ${
+                      nereusJob.status === "completed"
+                        ? "border-emerald-500/40 bg-emerald-500/5"
+                        : nereusJob.status === "failed"
+                          ? "border-destructive/40 bg-destructive/5"
+                          : "border-primary/40 bg-primary/5"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-semibold text-foreground">
+                        {nereusJob.status === "running" && <Loader2 className="size-4 animate-spin text-primary" />}
+                        {nereusJob.status === "completed" && <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />}
+                        {nereusJob.status === "failed" && <AlertTriangle className="size-4 text-destructive" />}
+                        <span>{nereusJob.stage}</span>
+                      </div>
+                      <div className="flex items-center gap-2 font-mono text-[11px]">
+                        <span className="font-bold">{nereusJob.percent}%</span>
+                        <span className="text-muted-foreground">
+                          · {(nereusJob.elapsedMs / 1000).toFixed(1).replace(".", ",")}s
+                        </span>
+                      </div>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          nereusJob.status === "completed"
+                            ? "bg-emerald-600 dark:bg-emerald-500"
+                            : nereusJob.status === "failed"
+                              ? "bg-destructive"
+                              : "bg-primary"
+                        }`}
+                        style={{ width: `${Math.max(3, Math.min(100, nereusJob.percent))}%` }}
+                      />
+                    </div>
+                    {nereusJob.detail && <p className="text-[11px] text-muted-foreground">{nereusJob.detail}</p>}
+                  </div>
                 )}
 
-                <div className="overflow-x-auto rounded-md border bg-background">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b bg-muted/50 uppercase text-muted-foreground">
-                      <tr>
-                        <th className="px-3 py-2">CST / cClassTrib</th>
-                        <th className="px-3 py-2">LC</th>
-                        <th className="px-3 py-2">Red. IBS/CBS</th>
-                        <th className="px-3 py-2 text-right">NCMs</th>
-                        <th className="px-3 py-2 text-right">Produtos</th>
-                        <th className="px-3 py-2">Descrição</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                      {nereusPreview.resumoRegras.map((reg) => (
-                        <tr key={`${reg.cst}-${reg.classtrib}`}>
-                          <td className="whitespace-nowrap px-3 py-2 font-mono font-semibold">
-                            {reg.cst} / {reg.classtrib}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2 font-mono">{reg.lc214}</td>
-                          <td className="whitespace-nowrap px-3 py-2 font-mono">
-                            {reg.reducaoIbs ?? 0}% / {reg.reducaoCbs ?? 0}%
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2 text-right font-mono">{reg.qtdNcms.toLocaleString("pt-BR")}</td>
-                          <td className="whitespace-nowrap px-3 py-2 text-right font-mono font-semibold">
-                            {reg.qtdProdutos.toLocaleString("pt-BR")}
-                          </td>
-                          <td className="px-3 py-2">{reg.descricao}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
+                {nereusPreview && (
+                  <div className="space-y-3 rounded-md border border-primary/30 bg-primary/5 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-semibold">
+                          {nereusPreview.simulacao ? "Prévia da Simulação" : "Gravação concluída no ANSG"}
+                        </p>
+                        <p className="text-xs text-muted-foreground">{nereusPreview.mensagem}</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {nereusPreview.rfbValidacaoAtiva && (
+                          <Badge variant="default">RFB validou {nereusPreview.paresValidadosRfb} pares NCM</Badge>
+                        )}
+                        <Button size="sm" variant="ghost" onClick={() => setNereusPreview(null)}>
+                          Fechar
+                        </Button>
+                      </div>
+                    </div>
 
-            {nereusData && nereusData.configuracoes.length > 0 && (
-              <div className="space-y-2">
-                <p className="text-xs font-semibold uppercase text-muted-foreground">Regras gravadas no Nereus</p>
-                <div className="overflow-x-auto rounded-md border">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b bg-muted/50 uppercase text-muted-foreground">
-                      <tr>
-                        <th className="px-3 py-2">Cód.</th>
-                        <th className="px-3 py-2">Status</th>
-                        <th className="px-3 py-2">Descrição</th>
-                        <th className="px-3 py-2">CST / cClassTrib</th>
-                        <th className="px-3 py-2">LC</th>
-                        <th className="px-3 py-2">Red. IBS/CBS</th>
-                        <th className="px-3 py-2 text-right">NCMs</th>
-                        <th className="px-3 py-2 text-right">Produtos</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                      {nereusData.configuracoes.map((c) => (
+                    {(nereusPreview.bloqueadosPorNcmCount ?? 0) > 0 && (
+                      <Alert variant="destructive">
+                        <AlertTriangle className="size-4" />
+                        <AlertTitle>
+                          {nereusPreview.bloqueadosPorNcmCount} produto(s) bloqueado(s) por NCM inválido, ausente ou fora da vigência
+                        </AlertTitle>
+                        <AlertDescription className="space-y-2 text-xs">
+                          <p>
+                            Nenhum produto com NCM inválido recebeu atualização de IBS/CBS. Corrija e aprove os NCMs primeiro na tela Correção de NCM.
+                          </p>
+                          {onNavigate && (
+                            <Button type="button" size="sm" variant="outline" onClick={() => onNavigate("correcao-ncm")}>
+                              Abrir Correção de NCM
+                            </Button>
+                          )}
+                        </AlertDescription>
+                      </Alert>
+                    )}
+
+                    <div className="overflow-x-auto rounded-md border bg-background">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b bg-muted/50 text-[11px] uppercase text-muted-foreground">
+                          <tr>
+                            <th className="whitespace-nowrap px-3 py-2">CST / cClassTrib</th>
+                            <th className="whitespace-nowrap px-3 py-2">LC</th>
+                            <th className="whitespace-nowrap px-3 py-2">Red. IBS/CBS</th>
+                            <th className="whitespace-nowrap px-3 py-2 text-right">NCMs</th>
+                            <th className="whitespace-nowrap px-3 py-2 text-right">Produtos</th>
+                            <th className="min-w-[220px] px-3 py-2">Descrição</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y">
+                          {nereusPreview.resumoRegras.map((reg) => (
+                            <tr key={`${reg.cst}-${reg.classtrib}`}>
+                              <td className="whitespace-nowrap px-3 py-2 font-mono font-semibold">
+                                {reg.cst} / {reg.classtrib}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2 font-mono">{reg.lc214}</td>
+                              <td className="whitespace-nowrap px-3 py-2 font-mono">
+                                {reg.reducaoIbs ?? 0}% / {reg.reducaoCbs ?? 0}%
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2 text-right font-mono">{reg.qtdNcms.toLocaleString("pt-BR")}</td>
+                              <td className="whitespace-nowrap px-3 py-2 text-right font-mono font-semibold">
+                                {reg.qtdProdutos.toLocaleString("pt-BR")}
+                              </td>
+                              <td className="px-3 py-2">{reg.descricao}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Tabela dedicada das regras gravadas no Nereus */}
+          <Card>
+            <CardHeader className="pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm">Regras gravadas no Nereus (<code>fs_config_trib</code>)</CardTitle>
+                  <CardDescription className="text-[11px]">
+                    Configurações tributárias IBS/CBS atualmente cadastradas no banco ANSG para esta empresa.
+                  </CardDescription>
+                </div>
+                {nereusData && (
+                  <Badge variant="outline" className="font-mono text-[11px]">
+                    {nereusData.configuracoes.length} regra(s) exibida(s)
+                  </Badge>
+                )}
+              </div>
+            </CardHeader>
+            <CardContent>
+              <div className="overflow-x-auto rounded-md border">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b bg-muted/50 text-[11px] uppercase text-muted-foreground">
+                    <tr>
+                      <th className="whitespace-nowrap px-3 py-2.5">Cód.</th>
+                      <th className="whitespace-nowrap px-3 py-2.5">Status</th>
+                      <th className="min-w-[240px] px-3 py-2.5">Descrição</th>
+                      <th className="whitespace-nowrap px-3 py-2.5">CST / cClassTrib</th>
+                      <th className="whitespace-nowrap px-3 py-2.5">LC</th>
+                      <th className="whitespace-nowrap px-3 py-2.5">Red. IBS/CBS</th>
+                      <th className="whitespace-nowrap px-3 py-2.5 text-right">NCMs</th>
+                      <th className="whitespace-nowrap px-3 py-2.5 text-right">Produtos</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {nereusData && nereusData.configuracoes.length > 0 ? (
+                      nereusData.configuracoes.map((c) => (
                         <tr key={c.id} className={!c.ativo ? "opacity-55" : ""}>
-                          <td className="px-3 py-2 font-mono font-semibold">{c.id}</td>
+                          <td className="whitespace-nowrap px-3 py-2 font-mono font-semibold">{c.id}</td>
                           <td className="whitespace-nowrap px-3 py-2">
                             <Badge variant={c.ativo ? "default" : "secondary"} className="text-[10px]">
                               {c.ativo ? "Ativa" : "Inativa"}
@@ -510,17 +622,25 @@ export function MassUpdateView({
                           <td className="whitespace-nowrap px-3 py-2 font-mono">
                             {c.reducaoIbs ?? 0}% / {c.reducaoCbs ?? 0}%
                           </td>
-                          <td className="px-3 py-2 text-right font-mono">{c.qtdNcm.toLocaleString("pt-BR")}</td>
-                          <td className="px-3 py-2 text-right font-mono">{c.qtdProd.toLocaleString("pt-BR")}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-right font-mono">{c.qtdNcm.toLocaleString("pt-BR")}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-right font-mono">{c.qtdProd.toLocaleString("pt-BR")}</td>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={8} className="px-4 py-8 text-center text-muted-foreground">
+                          {nereusConfigQuery.isLoading
+                            ? "Carregando regras gravadas no ANSG..."
+                            : "Nenhuma regra IBS/CBS gravada ainda em fs_config_trib. Use a Etapa 3 para simular e gravar."}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
               </div>
-            )}
-          </CardContent>
-        </Card>
+            </CardContent>
+          </Card>
+        </div>
       )}
 
       {tab === "propostas" && (
