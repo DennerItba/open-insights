@@ -602,6 +602,35 @@ export function FiscalManagerApp() {
               <span className="shrink-0 font-mono text-[10px] opacity-75">v{healthQuery.data?.version || "1.0.1"}</span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={async () => {
+              if (!confirmLeaveIfNeeded()) return;
+              setMobileMenuOpen(false);
+              if (authMeQuery.data?.authenticated) {
+                await localApi.logout();
+                await queryClient.invalidateQueries();
+                return;
+              }
+              if (!authMeQuery.data?.isRemoteRequest) {
+                if (!window.confirm("Deseja sair e encerrar o WDTECH Fiscal Manager?")) return;
+                try {
+                  await localApi.exitLocalApp();
+                  toast.success("Aplicativo encerrado com segurança. Você já pode fechar esta janela.");
+                  window.setTimeout(() => window.close(), 350);
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Não foi possível encerrar o aplicativo.");
+                }
+              }
+            }}
+            title={authMeQuery.data?.authenticated ? "Sair da conta" : "Sair do aplicativo"}
+            className={`flex w-full items-center gap-1.5 rounded-md border border-sidebar-border/80 px-2 py-1.5 text-[11px] font-medium text-sidebar-foreground/85 transition-colors hover:border-destructive/50 hover:bg-destructive/20 hover:text-white ${
+              collapsed ? "justify-center px-1" : "justify-start"
+            }`}
+          >
+            <LogOut className="size-3.5 shrink-0" />
+            {!collapsed && <span className="truncate">Sair</span>}
+          </button>
           {collapsed && (
             <p className="text-center font-mono text-[10px] opacity-70">v{healthQuery.data?.version || "1.0"}</p>
           )}

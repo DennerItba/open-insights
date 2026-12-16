@@ -1270,6 +1270,7 @@ export const localApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  exitLocalApp: () => requestJson<{ ok: boolean; message?: string }>("/api/app/exit", { method: "POST" }),
 };
 
 export type AuthUser = {

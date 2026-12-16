@@ -671,6 +671,19 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
       }
 
       // === API ROUTES ===
+      if (pathname === "/api/app/exit" && method === "POST") {
+        if (!directLocal) {
+          return sendJson(res, 403, { error: "Encerramento do servidor permitido apenas no computador local." });
+        }
+        sendJson(res, 200, { ok: true, message: "Aplicativo encerrado com segurança." });
+        setTimeout(() => {
+          if (typeof server.requestExit === "function") {
+            server.requestExit();
+          }
+        }, 250).unref();
+        return;
+      }
+
       if (pathname === "/api/app-update" && method === "GET") {
         const currentVersion = await getAppVersion();
         const force = url.searchParams.get("force") === "1" || url.searchParams.get("force") === "true";
@@ -2536,6 +2549,7 @@ if (isDirect) {
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 2000).unref();
   };
+  server.requestExit = shutdown;
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 }
