@@ -1,5 +1,6 @@
 import {
   Barcode,
+  Bell,
   BookOpen,
   Calculator,
   ClipboardCheck,
@@ -39,6 +40,7 @@ export type ModuleId =
   | "atualizacao-individual"
   | "atualizacao-massa"
   | "correcao-ncm"
+  | "central-avisos"
   | "historico-reversao"
   | "relatorios"
   | "configuracoes";
@@ -257,6 +259,16 @@ export const FISCAL_MODULES: readonly FiscalModule[] = [
     status: "operacional",
     description: "Verificação obrigatória, pesquisa oficial Siscomex/Classif, aprovação e correção segura de NCM integrada ao IBS/CBS.",
   },
+  {
+    id: "central-avisos",
+    order: 21,
+    label: "Central de Avisos & Saneamento",
+    shortLabel: "Avisos",
+    group: "Auditoria e Escrita",
+    icon: Bell,
+    status: "operacional",
+    description: "Central de avisos sincronizada com o Nereus (O que mudou, Onde é usado, reversão) e Saneamento de EAN + Divergências IBS/CBS.",
+  },
 ] as const;
 
 export const MODULE_STATUS_META: Record<ModuleStatus, { label: string; variant: "default" | "secondary" | "outline" | "destructive" }> = {
@@ -267,7 +279,14 @@ export const MODULE_STATUS_META: Record<ModuleStatus, { label: string; variant: 
 };
 
 export type PrimaryNavItem = {
-  id: "dashboard" | "produtos" | "correcao-ncm" | "atualizacao-massa" | "simulacao-tributaria" | "configuracoes";
+  id:
+    | "dashboard"
+    | "central-avisos"
+    | "produtos"
+    | "correcao-ncm"
+    | "atualizacao-massa"
+    | "simulacao-tributaria"
+    | "configuracoes";
   label: string;
   icon: LucideIcon;
   description: string;
@@ -279,6 +298,12 @@ export const PRIMARY_NAV_MODULES: readonly PrimaryNavItem[] = [
     label: "Início",
     icon: LayoutDashboard,
     description: "Resumo do cadastro ANSG e atalhos principais.",
+  },
+  {
+    id: "central-avisos",
+    label: "Central de Avisos",
+    icon: Bell,
+    description: "Avisos Nereus (IBS/CBS), Saneamento de EAN inválido e Divergências fiscais.",
   },
   {
     id: "produtos",

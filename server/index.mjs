@@ -119,6 +119,14 @@ import {
   startUpdateRun,
 } from "./update-engine.mjs";
 import {
+  applyDivergenciasFix,
+  applyEanSanitization,
+  getCentralAvisos,
+  getSaneamentoAuditoria,
+  revertAvisoVersion,
+  updateAvisoStatus,
+} from "./central-avisos-saneamento.mjs";
+import {
   disableWritePolicy,
   enableWritePolicy,
   findLatestPgBackup,
@@ -2479,6 +2487,96 @@ export function createFiscalServer({ dataDir = getDataDir(), staticDir = distDir
           "cache-control": "no-store",
         });
         return res.end(csv);
+      }
+
+      // === CENTRAL DE AVISOS (NEREUS SYNC) & SANEAMENTO EAN / DIVERGÊNCIAS ===
+      if (pathname === "/api/central-avisos" && method === "GET") {
+        const params = await resolveSavedAnsgParams(dataDir);
+        const aba = url.searchParams.get("aba") || "abertos";
+        const q = url.searchParams.get("q") || "";
+        const data = await getCentralAvisos(params, { aba, q });
+        return sendJson(res, 200, data);
+      }
+
+      const avisoStatusMatch = pathname.match(/^\/api\/central-avisos\/([^/]+)\/status$/);
+      if (avisoStatusMatch && method === "POST") {
+        const sess = await resolveRequestSession(req);
+        if (!sess.permissions?.executeUpdate && sess.role !== "administrador") {
+          return sendJson(res, 403, { error: "Seu perfil não possui permissão para alterar o status de avisos." });
+        }
+        const params = await resolveSavedAnsgParams(dataDir);
+        const body = await readJsonBody(req);
+        const avisoId = decodeURIComponent(avisoStatusMatch[1]);
+        const result = await updateAvisoStatus(params, { id: avisoId, situacao: body.situacao, obs: body.obs ?? null });
+        await appendAuditLog(
+          { level: "info", category: "central-avisos", action: "STATUS_AVISO", status: "ok", message: `${avisoId} -> ${body.situacao} (${sess.operatorName})` },
+          dataDir,
+        );
+        return sendJson(res, 200, result);
+      }
+
+      const avisoReverterMatch = pathname.match(/^\/api\/central-avisos\/([^/]+)\/reverter$/);
+      if (avisoReverterMatch && method === "POST") {
+        const sess = await resolveRequestSession(req);
+        const body = await readJsonBody(req);
+        const dryRun = body.dryRun !== false;
+        if (!dryRun && !sess.permissions?.executeUpdate && sess.role !== "administrador") {
+          return sendJson(res, 403, { error: "Seu perfil não possui permissão para reverter versões no banco ANSG." });
+        }
+        const params = await resolveSavedAnsgParams(dataDir);
+        const avisoId = decodeURIComponent(avisoReverterMatch[1]);
+        const result = await revertAvisoVersion(params, { id: avisoId, dryRun });
+        if (!dryRun) {
+          await appendAuditLog(
+            { level: "info", category: "central-avisos", action: "REVERTER_AVISO", status: "ok", message: `${result.mensagem} (${sess.operatorName})` },
+            dataDir,
+          );
+        }
+        return sendJson(res, 200, result);
+      }
+
+      if (pathname === "/api/saneamento/auditoria" && method === "GET") {
+        const params = await resolveSavedAnsgParams(dataDir);
+        const motivo = url.searchParams.get("motivo") || "";
+        const q = url.searchParams.get("q") || "";
+        const data = await getSaneamentoAuditoria(params, { motivo, q });
+        return sendJson(res, 200, data);
+      }
+
+      if (pathname === "/api/saneamento/ean/corrigir" && method === "POST") {
+        const sess = await resolveRequestSession(req);
+        const body = await readJsonBody(req);
+        const dryRun = body.dryRun !== false;
+        if (!dryRun && !sess.permissions?.executeUpdate && sess.role !== "administrador") {
+          return sendJson(res, 403, { error: "Seu perfil não possui permissão para alterar EANs no banco ANSG." });
+        }
+        const params = await resolveSavedAnsgParams(dataDir);
+        const result = await applyEanSanitization(params, { ...body, dryRun });
+        if (!dryRun) {
+          await appendAuditLog(
+            { level: "info", category: "saneamento-ean", action: String(body.acao || "EAN"), status: "ok", message: `${result.mensagem} (${sess.operatorName})` },
+            dataDir,
+          );
+        }
+        return sendJson(res, 200, result);
+      }
+
+      if (pathname === "/api/saneamento/divergencias/corrigir" && method === "POST") {
+        const sess = await resolveRequestSession(req);
+        const body = await readJsonBody(req);
+        const dryRun = body.dryRun !== false;
+        if (!dryRun && !sess.permissions?.executeUpdate && sess.role !== "administrador") {
+          return sendJson(res, 403, { error: "Seu perfil não possui permissão para aplicar correções fiscais no ANSG." });
+        }
+        const params = await resolveSavedAnsgParams(dataDir);
+        const result = await applyDivergenciasFix(params, { ...body, dryRun });
+        if (!dryRun) {
+          await appendAuditLog(
+            { level: "info", category: "saneamento-fiscal", action: String(body.acao || "DIVERGENCIA"), status: "ok", message: `${result.mensagem} (${sess.operatorName})` },
+            dataDir,
+          );
+        }
+        return sendJson(res, 200, result);
       }
 
       if (pathname.startsWith("/api/")) {

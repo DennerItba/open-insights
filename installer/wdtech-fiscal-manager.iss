@@ -1,8 +1,8 @@
-; Inno Setup Script — WDTECH Fiscal Manager
-; Pré-requisito: executar `npm run build` antes de compilar o instalador com ISCC.exe
+; Inno Setup Script â€” WDTECH Fiscal Manager
+; PrÃ©-requisito: executar `npm run build` antes de compilar o instalador com ISCC.exe
 
 #define MyAppName "WDTECH Fiscal Manager"
-#define MyAppVersion "1.0.13"
+#define MyAppVersion "1.0.14"
 #define MyAppPublisher "WDTECH"
 #define MyAppSubtitle "Inteligencia Tributaria Nacional"
 #define MyAppLauncher "WDTECH-Fiscal-Manager.vbs"
@@ -16,7 +16,7 @@ DefaultDirName={localappdata}\Programs\WDTECH Fiscal Manager
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 OutputDir=..\release
-OutputBaseFilename=WDTECH-Fiscal-Manager-Setup-1.0.13
+OutputBaseFilename=WDTECH-Fiscal-Manager-Setup-1.0.14
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -26,7 +26,7 @@ SetupIconFile=..\public\branding\wdtech-v2.ico
 Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Criar atalho na Área de Trabalho"; GroupDescription: "Atalhos:"
+Name: "desktopicon"; Description: "Criar atalho na Ãrea de Trabalho"; GroupDescription: "Atalhos:"
 
 [Files]
 Source: "..\scripts\stop-wdtech-fiscal.ps1"; Flags: dontcopy

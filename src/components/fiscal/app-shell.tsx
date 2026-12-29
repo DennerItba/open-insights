@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  Bell,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -22,6 +23,7 @@ import { LoginScreen } from "@/components/fiscal/login-screen";
 import { wdtechConfirm } from "@/components/fiscal/wdtech-dialog";
 import { FISCAL_MODULES, PRIMARY_NAV_MODULES, type ModuleId, type PrimaryNavItem } from "@/components/fiscal/modules";
 import { useFiscalNavigation } from "@/components/fiscal/navigation-history";
+import { CentralAvisosView } from "@/components/fiscal/views/central-avisos-view";
 import { DashboardView } from "@/components/fiscal/views/dashboard-view";
 import { MassUpdateView } from "@/components/fiscal/views/mass-update-view";
 import { NcmCorrectionView } from "@/components/fiscal/views/ncm-correction-view";
@@ -44,6 +46,8 @@ function resolvePrimarySection(id: ModuleId): PrimaryNavItem["id"] {
   switch (id) {
     case "dashboard":
       return "dashboard";
+    case "central-avisos":
+      return "central-avisos";
     case "produtos":
     case "consulta-fiscal":
     case "pesquisa-ean":
@@ -202,6 +206,15 @@ export function FiscalManagerApp() {
     refetchOnWindowFocus: true,
     retry: false,
   });
+
+  const centralAvisosBadgeQuery = useQuery({
+    queryKey: ["local", "central-avisos", "abertos", ""],
+    queryFn: () => localApi.getCentralAvisos("abertos", ""),
+    enabled: Boolean(authMeQuery.data && (!authMeQuery.data.requireAuth || authMeQuery.data.authenticated)),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const avisosAbertosCount = centralAvisosBadgeQuery.data?.contadores?.abertos || 0;
 
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -415,6 +428,8 @@ export function FiscalManagerApp() {
     switch (activePrimaryId) {
       case "dashboard":
         return <DashboardView onNavigate={setActiveId} />;
+      case "central-avisos":
+        return <CentralAvisosView onNavigate={setActiveId} />;
       case "produtos":
         return (
           <ProductsHubView
@@ -589,6 +604,11 @@ export function FiscalManagerApp() {
               >
                 <Icon className="size-4 shrink-0" />
                 {!collapsed && <span className="min-w-0 flex-1 truncate">{mod.label}</span>}
+                {!collapsed && mod.id === "central-avisos" && avisosAbertosCount > 0 && (
+                  <span className="shrink-0 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                    {avisosAbertosCount > 99 ? "99+" : avisosAbertosCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -738,6 +758,23 @@ export function FiscalManagerApp() {
                 </span>
               )}
             </button>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="relative"
+              onClick={() => setActiveId("central-avisos")}
+              aria-label="Abrir Central de Avisos e Saneamento"
+              title="Central de Avisos & Saneamento EAN/Fiscal"
+            >
+              <Bell className="size-4" />
+              {avisosAbertosCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white">
+                  {avisosAbertosCount > 99 ? "99+" : avisosAbertosCount}
+                </span>
+              )}
+            </Button>
 
             <Button
               type="button"

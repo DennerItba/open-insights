@@ -1271,6 +1271,53 @@ export const localApi = {
       body: JSON.stringify(payload),
     }),
   exitLocalApp: () => requestJson<{ ok: boolean; message?: string }>("/api/app/exit", { method: "POST" }),
+  getCentralAvisos: (aba: AbaAvisoCentral = "abertos", q = "") => {
+    const sp = new URLSearchParams({ aba });
+    if (q.trim()) sp.set("q", q.trim());
+    return requestJson<CentralAvisosResponse>(`/api/central-avisos?${sp.toString()}`);
+  },
+  updateCentralAvisoStatus: (id: string, payload: { situacao: "A" | "E" | "R"; obs?: string }) =>
+    requestJson<{ sucesso: boolean; id: string; situacao: string; mensagem: string }>(
+      `/api/central-avisos/${encodeURIComponent(id)}/status`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  revertCentralAviso: (id: string, dryRun = true) =>
+    requestJson<ReverterAvisoPreview>(`/api/central-avisos/${encodeURIComponent(id)}/reverter`, {
+      method: "POST",
+      body: JSON.stringify({ dryRun }),
+    }),
+  getSaneamentoAuditoria: (motivo = "", q = "") => {
+    const sp = new URLSearchParams();
+    if (motivo) sp.set("motivo", motivo);
+    if (q.trim()) sp.set("q", q.trim());
+    const qs = sp.toString();
+    return requestJson<SaneamentoAuditoriaResponse>(`/api/saneamento/auditoria${qs ? `?${qs}` : ""}`);
+  },
+  corrigirEanSaneamento: (payload: {
+    acao: "LIMPAR_VAZIOS" | "MOVER_INTERNOS_AUXILIAR" | "APLICAR_SUGESTOES_COMPRA" | "EDITAR_INDIVIDUAL";
+    dryRun?: boolean;
+    idProdEan?: string;
+    novoEan?: string;
+    remover?: boolean;
+    moverParaAuxiliar?: boolean;
+  }) =>
+    requestJson<SaneamentoAcaoResponse>("/api/saneamento/ean/corrigir", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  corrigirDivergenciasSaneamento: (payload: {
+    acao: "CORRIGIR_BLOQUEADOS_NFCE" | "DEFINIR_PADRAO_EMPRESA" | "RESOLVER_NOMENCLATURA";
+    dryRun?: boolean;
+    cstDestino?: string;
+    classtribDestino?: string;
+    gradeIds?: string[];
+    cst?: string;
+    classtrib?: string;
+  }) =>
+    requestJson<SaneamentoAcaoResponse>("/api/saneamento/divergencias/corrigir", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 export type AuthUser = {
@@ -1912,4 +1959,183 @@ export type DfeXmlAuditResponse = {
     naoAplicaveis: number;
   };
   findings: DfeXmlAuditFinding[];
+};
+
+export type AbaAvisoCentral = "abertos" | "informativos" | "espera" | "resolvidos";
+
+export type AvisoMudancaCampo = {
+  campo: string;
+  label: string;
+  explicacao: string;
+  antes: string;
+  agora: string;
+  critico: boolean;
+  impacto?: string | null;
+};
+
+export type AvisoOndeUsadoItem = {
+  tipo: string;
+  id: string;
+  titulo: string;
+  ativo: boolean;
+  acaoModule: string;
+  acaoFiltro?: string;
+};
+
+export type AvisoCentralItem = {
+  id: string;
+  origem: "ESTRUTURA" | "NCM_INVALIDO" | "IBSCBS_DET" | "CG_AVISO";
+  tabela: string;
+  codigo: string;
+  idRegistro?: string;
+  operacao?: string;
+  titulo: string;
+  resumo: string;
+  badge: "Ação" | "Informativo";
+  exigeAcao: boolean;
+  situacao: "A" | "E" | "R";
+  categoria: AbaAvisoCentral;
+  dataEvento: string | null;
+  dataPublicacao: string | null;
+  dataResolucao: string | null;
+  obsResolucao: string | null;
+  alertaImpacto: string | null;
+  mudancas: AvisoMudancaCampo[];
+  ondeUsado: AvisoOndeUsadoItem[];
+  usoResumo: string;
+  podeReverter: boolean;
+  manterAnterior: boolean;
+};
+
+export type CentralAvisosResponse = {
+  sucesso: boolean;
+  atualizadoEm: string;
+  ultimaSyncOficial: string | null;
+  contadores: {
+    abertos: number;
+    exigemAcao: number;
+    informativos: number;
+    espera: number;
+    resolvidos: number;
+  };
+  avisos: AvisoCentralItem[];
+};
+
+export type ReverterAvisoPreview = {
+  sucesso: boolean;
+  simulacao: boolean;
+  tabela: string;
+  codigo: string;
+  camposParaRestaurar?: Array<{ campo: string; label: string; atual: string; restaurado: string }>;
+  camposRestaurados?: number;
+  mensagem: string;
+};
+
+export type MotivoEanInvalido =
+  | "VAZIO"
+  | "ZEROS"
+  | "TAMANHO_INVALIDO"
+  | "CARACTERE_INVALIDO"
+  | "USO_INTERNO_PREFIXO_2"
+  | "DV_INVALIDO";
+
+export type EanInvalidoItem = {
+  idProdEan: string;
+  idProd: string;
+  descricao: string;
+  cdAuxiliarAtual: string;
+  ncm: string;
+  eanAtual: string;
+  motivo: MotivoEanInvalido;
+  detalhe: string;
+  eanSugeridoCompra: string | null;
+};
+
+export type EanDuplicadoItem = {
+  ean: string;
+  qtdProdutos: number;
+  produtos: Array<{
+    idProdEan: string;
+    idProd: string;
+    descricao: string;
+    ncm: string;
+    gradeSigla: string;
+  }>;
+};
+
+export type GradeBloqueadaNfce = {
+  idGrade: string;
+  sigla: string;
+  gradeDescricao: string;
+  idClassTrib: string;
+  classtrib: string;
+  cst: string;
+  nomeClassTrib: string;
+  qtdProdutos: number;
+  produtos: Array<{ idProd: string; descricao: string; ncm: string }>;
+};
+
+export type SaneamentoAuditoriaResponse = {
+  sucesso: boolean;
+  atualizadoEm: string;
+  perfilEmpresa: {
+    id: string;
+    razao: string;
+    fantasia: string;
+    cnpj: string;
+    crt: number;
+    regime: string;
+    simplesNacional: boolean;
+    padraoIbsCbs: {
+      idCstIbsCbs: string;
+      cst: string;
+      cstDescricao: string;
+      idClassTrib: string;
+      classtrib: string;
+      nome: string;
+    } | null;
+  } | null;
+  resumoEan: {
+    totalProdutosAtivos: number;
+    validos: number;
+    semEan: number;
+    comInvalido: number;
+    totalRegistrosInvalidos: number;
+    duplicados: number;
+    totalSugestoesCompra: number;
+    porMotivo: Record<MotivoEanInvalido, number>;
+  };
+  eansInvalidos: EanInvalidoItem[];
+  eansDuplicados: EanDuplicadoItem[];
+  divergenciasFiscais: {
+    bloqueadosNfce: GradeBloqueadaNfce[];
+    totalProdutosBloqueadosNfce: number;
+    avisosNomenclatura: Array<{ id: string; codigo: string; antes: string; agora: string }>;
+    padraoEmpresaConfigurado: boolean;
+    padraoEmpresaAtual: {
+      idCstIbsCbs: string;
+      cst: string;
+      cstDescricao: string;
+      idClassTrib: string;
+      classtrib: string;
+      nome: string;
+    } | null;
+    recomendacaoPadrao: { cst: string; classtrib: string; motivo: string };
+    produtosSemIbsCbs: number;
+    configsAtivas: number;
+    configsInativas: number;
+  };
+};
+
+export type SaneamentoAcaoResponse = {
+  sucesso: boolean;
+  simulacao: boolean;
+  acao: string;
+  afetados?: number;
+  preservadosAuxiliar?: number;
+  gradesAfetadas?: number;
+  cenariosAfetados?: number;
+  destino?: string;
+  exemplos?: Array<Record<string, unknown>>;
+  mensagem: string;
 };
