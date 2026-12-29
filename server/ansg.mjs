@@ -103,12 +103,27 @@ export async function testAnsgConnection(connParams) {
       throw new Error("Tabela public.cg_emp não encontrada. Confirme se o banco selecionado é o ANSG.");
     }
 
-    const empRows = await tx`
-      SELECT id_emp, razao, fantasia, cnpj, crt
-      FROM public.cg_emp
-      ORDER BY id_emp ASC
-      LIMIT 200
+    const [hasAtivoCol] = await tx`
+      SELECT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'cg_emp' AND column_name = 'ativo'
+      ) AS ok
     `;
+
+    const empRows = hasAtivoCol?.ok
+      ? await tx`
+          SELECT id_emp, razao, fantasia, cnpj, crt
+          FROM public.cg_emp
+          WHERE UPPER(BTRIM(COALESCE(ativo::text, ''))) IN ('SIM', 'ATIVO', 'S', '1', 'TRUE', 'T')
+          ORDER BY id_emp ASC
+          LIMIT 200
+        `
+      : await tx`
+          SELECT id_emp, razao, fantasia, cnpj, crt
+          FROM public.cg_emp
+          ORDER BY id_emp ASC
+          LIMIT 200
+        `;
 
     const companies = empRows.map((row) => ({
       id: String(row.id_emp),
@@ -136,12 +151,26 @@ export async function getAnsgSelectedCompany(connParams, companyId) {
     return null;
   }
   return withReadOnlyTx(connParams, async (tx) => {
-    const [emp] = await tx`
-      SELECT id_emp, razao, fantasia, cnpj, crt
-      FROM public.cg_emp
-      WHERE id_emp = ${empId}
-      LIMIT 1
+    const [hasAtivoCol] = await tx`
+      SELECT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'cg_emp' AND column_name = 'ativo'
+      ) AS ok
     `;
+    const [emp] = hasAtivoCol?.ok
+      ? await tx`
+          SELECT id_emp, razao, fantasia, cnpj, crt
+          FROM public.cg_emp
+          WHERE id_emp = ${empId}
+            AND UPPER(BTRIM(COALESCE(ativo::text, ''))) IN ('SIM', 'ATIVO', 'S', '1', 'TRUE', 'T')
+          LIMIT 1
+        `
+      : await tx`
+          SELECT id_emp, razao, fantasia, cnpj, crt
+          FROM public.cg_emp
+          WHERE id_emp = ${empId}
+          LIMIT 1
+        `;
     if (!emp) return null;
     const razao = String(emp.razao || "").trim();
     const fantasia = String(emp.fantasia || "").trim();
@@ -168,12 +197,26 @@ export async function getAnsgDashboard(connParams, companyId) {
   }
 
   return withReadOnlyTx(connParams, async (tx) => {
-    const [emp] = await tx`
-      SELECT id_emp, razao, fantasia, cnpj, crt
-      FROM public.cg_emp
-      WHERE id_emp = ${empId}
-      LIMIT 1
+    const [hasAtivoCol] = await tx`
+      SELECT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'cg_emp' AND column_name = 'ativo'
+      ) AS ok
     `;
+    const [emp] = hasAtivoCol?.ok
+      ? await tx`
+          SELECT id_emp, razao, fantasia, cnpj, crt
+          FROM public.cg_emp
+          WHERE id_emp = ${empId}
+            AND UPPER(BTRIM(COALESCE(ativo::text, ''))) IN ('SIM', 'ATIVO', 'S', '1', 'TRUE', 'T')
+          LIMIT 1
+        `
+      : await tx`
+          SELECT id_emp, razao, fantasia, cnpj, crt
+          FROM public.cg_emp
+          WHERE id_emp = ${empId}
+          LIMIT 1
+        `;
     if (!emp) {
       throw new Error(`Empresa ${empId} não encontrada em public.cg_emp.`);
     }

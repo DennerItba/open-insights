@@ -441,6 +441,7 @@ async function montarMapaUsoIbsCbs(tx, empId) {
              p.id_ccredpres
       FROM public.cg_emp_par p
       JOIN public.cg_emp e ON e.id_emp = p.id_emp
+      WHERE UPPER(BTRIM(COALESCE(e.ativo::text, 'SIM'))) IN ('SIM', 'ATIVO', 'S', '1', 'TRUE', 'T')
       ORDER BY p.id_emp ASC
     `.catch(() => []),
     tx`
@@ -453,7 +454,11 @@ async function montarMapaUsoIbsCbs(tx, empId) {
         AND (a.id_classtrib IS NOT NULL OR a.id_cst_ibs_cbs IS NOT NULL OR a.id_ccredpres IS NOT NULL)
       GROUP BY a.id_classtrib, a.id_cst_ibs_cbs, a.id_ccredpres
     `.catch(() => []),
-    tx`SELECT id_emp, razao, fantasia FROM public.cg_emp`.catch(() => []),
+    tx`
+      SELECT id_emp, razao, fantasia
+      FROM public.cg_emp
+      WHERE UPPER(BTRIM(COALESCE(ativo::text, 'SIM'))) IN ('SIM', 'ATIVO', 'S', '1', 'TRUE', 'T')
+    `.catch(() => []),
   ]);
 
   const empMap = new Map(empresas.map((e) => [String(e.id_emp), e.razao || e.fantasia || `Empresa ${e.id_emp}`]));
